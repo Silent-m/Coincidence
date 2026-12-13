@@ -17,12 +17,19 @@ Usage (PowerShell):
 Outputs: bathy_YYYYMMDD_HHMM.png (profile), bathy_YYYYMMDD_HHMM_photons.csv and
 bathy_YYYYMMDD_HHMM_atl13.csv (ATL13 values per segment, empty cell = not filled).
 --skip-atl03 reads only ATL13 (cheap: ~13 MB even for a long stretch of track).
+--h-range LOW HIGH sets the plotted heights relative to the water surface
+(default -25 8); e.g. --h-range -10 60 to see land rising above the shore.
+Water/land border: taken per beam from the ATL13 segment latitudes (ATL13 has
+segments only over water; gaps < 0.02 deg are bridged).  The profile shades the
+water stretches and marks each border inside the box with a dashed line; the
+photon CSV gets a column over_water (1/0, empty if ATL13 gave nothing).
 Heights are ellipsoidal (h_ph) and NOT corrected for refraction: a bottom
 return appears about 1.34 times deeper than it is (true depth ~ 0.75 x apparent).
 Uses the same Earthdata login and the same NASA-host check as icesat2.py.
 """
 import argparse
 import csv
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -33,8 +40,10 @@ import numpy as np
 from icesat2 import BEAMS, RUN_GAP, TIMEOUT, data_url
 
 KEYS = ("bottom", "depth", "subsurface", "kd")   # ATL13 variable names to look for
-WINDOW = (-25.0, 8.0)   # plotted heights relative to the water surface, m
-COLOR_SIGNAL, COLOR_OTHER = "#257de0", "#c2c2c2"
+WINDOW = (-25.0, 8.0)   # default plotted heights relative to the water surface, m
+WATER_GAP = 0.02        # deg; gaps between ATL13 segments shorter than this are bridged
+EDGE_MARGIN = 0.005     # deg; stretch ends this close to the box edge are not a shore
+COLOR_SIGNAL, COLOR_OTHER, WATER_FILL = "#257de0", "#c2c2c2", "#eaf2fc"
 INK, INK2, GRID = "#191919", "#666666", "#e7e7e7"
 
 
@@ -64,10 +73,33 @@ def find_url(short_name, version, lat, lon, hb, t):
     return urls[0] if urls else None
 
 
+def free_stem(stem, endings=("_atl13.csv", ".png", "_photons.csv")):
+    """stem, or stem_2, stem_3 ... so that no existing output file is ever overwritten."""
+    s, i = stem, 2
+    while any(os.path.exists(s + e) for e in endings):
+        s, i = f"{stem}_{i}", i + 1
+    return s
+
+
+def water_stretches(lat, gap=WATER_GAP):
+    """ATL13 segment latitudes -> [(south, north)] water stretches; gaps < gap bridged."""
+    la = np.sort(lat[np.isfinite(lat)])
+    if not la.size:
+        return []
+    cut = np.nonzero(np.diff(la) >= gap)[0]
+    return [(float(la[i]), float(la[j])) for i, j in zip(np.r_[0, cut + 1], np.r_[cut, la.size - 1])]
+
+
+def shore_edges(stretches, s, n, margin=EDGE_MARGIN):
+    """Stretch ends inside the box (not at its south/north limit) = water/land borders."""
+    return [x for st in stretches for x in st if s + margin < x < n - margin]
+
+
 def atl13_depth(f, box):
     """Print the bottom/depth-like ATL13 variables and how often they are filled;
-    return their values per segment as CSV rows (header first)."""
-    rows, names_all = [], []
+    return their values per segment as CSV rows (header first) and the water
+    stretches per beam."""
+    rows, names_all, water = [], [], {}
     for beam in BEAMS:
         if beam + "/segment_lat" not in f:
             continue
@@ -79,6 +111,7 @@ def atl13_depth(f, box):
         print(f"  {beam}: {n_seg} segments in the box")
         cols = {"lat": np.concatenate([f[beam + "/segment_lat"][i0:i1][ok] for i0, i1, ok in sl]),
                 "lon": np.concatenate([f[beam + "/segment_lon"][i0:i1][ok] for i0, i1, ok in sl])}
+        water[beam] = water_stretches(cols["lat"].astype(float))
         for k in names:
             ds = f[f"{beam}/{k}"]
             if not isinstance(ds, h5py.Dataset) or ds.ndim != 1 or ds.shape[0] != f[beam + "/segment_lat"].shape[0]:
@@ -101,7 +134,7 @@ def atl13_depth(f, box):
         rows += [(beam, {k: cols[k][i] for k in cols}) for i in range(n_seg)]
     header = ["beam"] + names_all
     return [header] + [[b] + ["" if np.isnan(r.get(k, np.nan)) else f"{r[k]:.6g}" for k in names_all]
-                       for b, r in rows]
+                       for b, r in rows], water
 
 
 def atl03_photons(f, box):
@@ -135,23 +168,39 @@ def atl03_photons(f, box):
     return out
 
 
-def plot(photons, title, path):
+def water_level(h, cf):
+    """Most common height of the high-confidence photons (0.1 m bins): the flat
+    water surface, even when the box also holds land at other heights."""
+    x = h[cf >= 4] if (cf >= 4).sum() >= 20 else h
+    c, e = np.histogram(x, np.arange(x.min(), x.max() + 0.2, 0.1))
+    return float(np.median(x[(x >= e[c.argmax()] - 0.5) & (x <= e[c.argmax()] + 0.6)]))
+
+
+def plot(photons, title, path, window=WINDOW, water=None, lat_lim=(-90.0, 90.0)):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     fig, axes = plt.subplots(len(photons), 1, figsize=(10, 3.2 * len(photons)), sharex=True, squeeze=False)
     rows = []
     for ax, (b, (la, h, cf)) in zip(axes[:, 0], photons.items()):
-        hi = cf >= 4
-        surf = float(np.median(h[hi])) if hi.sum() >= 20 else float(np.median(h))
-        win = (h >= surf + WINDOW[0]) & (h <= surf + WINDOW[1])
+        surf = water_level(h, cf)
+        win = (h >= surf + window[0]) & (h <= surf + window[1])
         sig = win & (cf >= 3)
+        st = (water or {}).get(b, [])
+        ow = np.zeros(la.size, bool)
+        for i, (lo, hi) in enumerate(st):
+            ax.axvspan(lo, hi, color=WATER_FILL, lw=0, zorder=0, label="water (ATL13)" if i == 0 else None)
+            ow |= (la >= lo) & (la <= hi)
+        for x in shore_edges(st, *lat_lim):
+            ax.axvline(x, color=INK2, ls="--", lw=0.8)
+            ax.text(x, window[1], f"water/land {x:.3f}° ", rotation=90, va="top", ha="right",
+                    fontsize=7, color=INK2)
         ax.scatter(la[win & ~sig], h[win & ~sig] - surf, s=2, c=COLOR_OTHER, linewidths=0,
                    label="other photons")
         ax.scatter(la[sig], h[sig] - surf, s=3, c=COLOR_SIGNAL, linewidths=0,
                    label="signal (confidence 3-4)")
         ax.axhline(0, color=INK2, lw=0.8)
-        ax.set_ylim(*WINDOW)
+        ax.set_ylim(*window)
         ax.grid(True, color=GRID, lw=0.5)
         ax.set_axisbelow(True)
         for sp in ("top", "right"):
@@ -160,8 +209,8 @@ def plot(photons, title, path):
         below = int((sig & (h < surf - 1.0)).sum())
         ax.set_title(f"{b}: {la.size} photons, {int(sig.sum())} signal in window, "
                      f"{below} signal more than 1 m below the surface", fontsize=9, color=INK, loc="left")
-        rows += [(b, f"{a:.6f}", f"{x:.3f}", f"{x - surf:.3f}", int(c))
-                 for a, x, c in zip(la[win], h[win], cf[win])]
+        rows += [(b, f"{a:.6f}", f"{x:.3f}", f"{x - surf:.3f}", int(c), int(o) if st else "")
+                 for a, x, c, o in zip(la[win], h[win], cf[win], ow[win])]
         print(f"  {b}: {la.size} photons in the box, surface at {surf:.2f} m (ellipsoid), "
               f"{int(sig.sum())} signal photons in the window, {below} of them > 1 m below the surface")
     axes[0, 0].legend(loc="lower right", fontsize=8, frameon=False, markerscale=4)
@@ -181,6 +230,8 @@ def main():
     ap.add_argument("--half-box", type=float, default=0.1, help="half size of the box, deg (default 0.1)")
     ap.add_argument("--block-kb", type=int, default=256, help="size of one remote read, KiB (default 256)")
     ap.add_argument("--skip-atl03", action="store_true", help="read only ATL13 (no photon profile)")
+    ap.add_argument("--h-range", type=float, nargs=2, default=WINDOW, metavar=("LOW", "HIGH"),
+                    help="plotted heights relative to the water surface, m (default -25 8)")
     args = ap.parse_args()
     t = datetime.strptime(args.time, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
     b = args.half_box
@@ -204,23 +255,33 @@ def main():
             print(f"  ({getattr(fobj.cache, 'total_requested_bytes', 0) / 1e6:.1f} MB read)")
             return res
 
-    stem = f"bathy_{t:%Y%m%d_%H%M}"
+    stem = free_stem(f"bathy_{t:%Y%m%d_%H%M}")     # never overwrite earlier outputs
+    if stem != f"bathy_{t:%Y%m%d_%H%M}":
+        print(f"Earlier outputs exist; this run writes {stem}*")
+    water = {}
     if urls["ATL13"]:
         print("\nATL13 bottom / depth / subsurface variables inside the box:")
-        rows = read(urls["ATL13"], atl13_depth)
-        with open(stem + "_atl13.csv", "w", newline="", encoding="utf-8-sig") as fh:
+        rows, water = read(urls["ATL13"], atl13_depth)
+        with open(stem + "_atl13.csv", "x", newline="", encoding="utf-8-sig") as fh:
             csv.writer(fh).writerows(rows)
         print(f"Written {stem}_atl13.csv ({len(rows) - 1} segments)")
+        print(f"\nWater stretches from ATL13, deg N (gaps < {WATER_GAP}° bridged):")
+        for beam, st in water.items():
+            edges = shore_edges(st, box[0], box[1])
+            print(f"  {beam}: " + ", ".join(f"{lo:.3f}-{hi:.3f}" for lo, hi in st)
+                  + (f"   water/land at {', '.join(f'{x:.3f}' for x in edges)}" if edges
+                     else "   (no border inside the box)"))
     if urls.get("ATL03"):
         print("\nATL03 photons of the strong beams inside the box:")
         photons = read(urls["ATL03"], atl03_photons)
         if not photons:
             sys.exit("No ATL03 photons inside the box.")
         rows = plot(photons, f"ICESat-2 ATL03, {t:%Y-%m-%d %H:%M} UTC, "
-                             f"{args.lat} N {args.lon} E ±{b}°", stem + ".png")
-        with open(stem + "_photons.csv", "w", newline="", encoding="utf-8-sig") as fh:
+                             f"{args.lat} N {args.lon} E ±{b}°", stem + ".png", tuple(args.h_range),
+                    water, box[:2])
+        with open(stem + "_photons.csv", "x", newline="", encoding="utf-8-sig") as fh:
             wr = csv.writer(fh)
-            wr.writerow(["beam", "lat", "h_ellipsoid_m", "h_above_surface_m", "signal_conf"])
+            wr.writerow(["beam", "lat", "h_ellipsoid_m", "h_above_surface_m", "signal_conf", "over_water"])
             wr.writerows(rows)
         print(f"\nWritten {stem}.png and {stem}_photons.csv")
 

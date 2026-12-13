@@ -27,6 +27,7 @@ import csv
 import http.client
 import json
 import math
+import os
 import re
 import sys
 import time
@@ -168,6 +169,15 @@ def pair_up(p2, p3):
 
 # --------------------------------------------------------------- main
 
+def free_name(path):
+    """path, or name_2.ext, name_3.ext ... so that an existing file is never overwritten."""
+    base, ext = os.path.splitext(path)
+    p, i = path, 2
+    while os.path.exists(p):
+        p, i = f"{base}_{i}{ext}", i + 1
+    return p
+
+
 def main():
     ap = argparse.ArgumentParser(description="AMSR2/AMSR3 near-simultaneous overpasses of a point")
     ap.add_argument("--lat", type=float, required=True, help="latitude, deg N")
@@ -213,7 +223,8 @@ def main():
 
     pairs = pair_up(passes["AMSR2"], passes["AMSR3"])
     fmt = "%Y-%m-%d %H:%M"
-    with open(args.out, "w", newline="", encoding="utf-8-sig") as fh:
+    out = free_name(args.out)                # never overwrite an earlier result
+    with open(out, "x", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["date_utc", "pass", "amsr2_utc", "amsr3_utc", "gap_min_amsr3_minus_amsr2",
                     "close", "note", "amsr2_quality", "amsr3_quality",
@@ -234,7 +245,7 @@ def main():
     for a, b, gap, note in close:
         print(f"  {a['t']:%Y-%m-%d}  {'day  ' if a['dir'] == 'A' else 'night'}  "
               f"AMSR2 {a['t']:%H:%M}  AMSR3 {b['t']:%H:%M}  gap {gap:+5.1f} min  {note}")
-    print(f"\nAll pairs written to {args.out}")
+    print(f"\nAll pairs written to {out}")
 
 
 if __name__ == "__main__":

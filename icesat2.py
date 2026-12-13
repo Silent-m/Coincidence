@@ -35,6 +35,7 @@ The login token is sent only to https hosts under nasa.gov.
 import argparse
 import csv
 import json
+import os
 import posixpath
 import sys
 import urllib.parse
@@ -145,6 +146,15 @@ def data_url(granule):
         if p.scheme == "https" and (p.hostname or "").endswith(".nasa.gov") and p.path.endswith(".h5"):
             return u
     return None
+
+
+def free_name(path):
+    """path, or name_2.ext, name_3.ext ... so that an existing file is never overwritten."""
+    base, ext = os.path.splitext(path)
+    p, i = path, 2
+    while os.path.exists(p):
+        p, i = f"{base}_{i}{ext}", i + 1
+    return p
 
 
 def load_cache():
@@ -315,7 +325,8 @@ def main():
                          f"{g2:+.1f}", f"{g3:+.1f}", p["gap_min_amsr3_minus_amsr2"],
                          "", p["amsr2_granule"], p["amsr3_granule"]])
 
-    with open(out, "w", newline="", encoding="utf-8-sig") as fh:
+    out = free_name(out)                     # never overwrite an earlier result
+    with open(out, "x", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["status", "icesat2_utc", "icesat2_dir", "beams", "n_points", "n_bottom", "match",
                     "amsr2_utc", "amsr3_utc", "gap_min_icesat2_minus_amsr2",

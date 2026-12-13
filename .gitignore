@@ -1,0 +1,33 @@
+# Satellite data files: large, and downloadable again from G-Portal / NASA
+*.h5
+*.he5
+*.nc
+*.nc4
+
+# Results and caches: recreated by the scripts, and not for publication
+*.csv
+*.png
+icesat2_cache.json
+
+# Office files
+*.docx
+*.xlsx
+
+# Local tool folders (mchat may create one here)
+.mchat/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Secrets: never commit keys or login files
+*.pem
+*.key
+*.ppk
+id_rsa*
+id_ed25519*
+_netrc
+.netrc
+.env

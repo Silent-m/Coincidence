@@ -2,3 +2,4 @@ earthaccess
 h5py
 numpy
 matplotlib
+streamlit>=1.67

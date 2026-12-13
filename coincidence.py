@@ -24,6 +24,7 @@ stored in the downloaded files.
 """
 import argparse
 import csv
+import gzip
 import http.client
 import json
 import math
@@ -34,6 +35,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from datetime import datetime, timedelta, timezone
 
 BASE = "https://csw.gportal.jaxa.jp"                # G-Portal catalogue (since Oct 2026)
@@ -42,20 +44,28 @@ AMSR3_ID = {"L1B": "31001001", "L1R": "31001002"}
 INCLINATION = {"AMSR2": 98.19, "AMSR3": 98.06}      # orbit inclination, deg
 HALF_ORBIT_MIN = (45.0, 56.0)   # a full half-orbit scene lasts ~49-51 min
 PAIR_WINDOW_MIN = 100.0         # same-direction passes farther apart are not a pair
+RECEIVED = 0                    # bytes received from the catalogue in this run
 
 
 # ----------------------------------------------------------------- HTTP
 
 def get_json(path, params=None, tries=4):
+    global RECEIVED
     url = BASE + path
     if params:
         url += "?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={"User-Agent": "coincidence/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "coincidence/1.0",
+                                               "Accept-Encoding": "gzip"})   # less traffic
     for attempt in range(1, tries + 1):
         try:
             with urllib.request.urlopen(req, timeout=120) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except (OSError, http.client.HTTPException, ValueError) as exc:   # network, broken reply, bad JSON
+                raw = resp.read()
+                RECEIVED += len(raw)
+                if resp.headers.get("Content-Encoding", "").lower() == "gzip":
+                    raw = gzip.decompress(raw)
+                return json.loads(raw.decode("utf-8"))
+        except (OSError, http.client.HTTPException, ValueError,
+                EOFError, zlib.error) as exc:      # network, broken reply, bad JSON
             if attempt == tries:
                 sys.exit(f"G-Portal request failed: {exc}\n  {url}")
             time.sleep(5 * attempt)
@@ -245,7 +255,7 @@ def main():
     for a, b, gap, note in close:
         print(f"  {a['t']:%Y-%m-%d}  {'day  ' if a['dir'] == 'A' else 'night'}  "
               f"AMSR2 {a['t']:%H:%M}  AMSR3 {b['t']:%H:%M}  gap {gap:+5.1f} min  {note}")
-    print(f"\nAll pairs written to {out}")
+    print(f"\nAll pairs written to {out}  (catalogue traffic {RECEIVED / 1e6:.2f} MB)")
 
 
 if __name__ == "__main__":

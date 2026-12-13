@@ -50,6 +50,7 @@ _T = {
   "save":         "💾 Save PNG to the folder",
   "saved":        lambda name: f"Saved as `{name}` (an existing file is never replaced).",
   "map_of":       lambda name: f"Map from `{name}`",
+  "redraw":       "The map was drawn in the other language. Click \"Draw map\" to redraw it.",
   "asc": "ascending", "desc": "descending",
   # help and exit
   "btn_help":     "❓ Help",
@@ -129,6 +130,7 @@ _T = {
   "save":         "💾 Сохранить PNG в папку",
   "saved":        lambda name: f"Сохранено как `{name}` (существующий файл никогда не заменяется).",
   "map_of":       lambda name: f"Карта по файлу `{name}`",
+  "redraw":       "Карта построена на другом языке. Нажмите «Построить карту», чтобы перестроить её.",
   "asc": "восходящий", "desc": "нисходящий",
   # help and exit
   "btn_help":     "❓ Справка",

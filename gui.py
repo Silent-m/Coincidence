@@ -184,14 +184,16 @@ with tab_map:
                             os.path.join(HERE, nc),
                             os.path.join(HERE, shore) if shore else "none",
                             os.path.join(HERE, track) if track else "none",
-                            [W, E, S, N])
-                        st.session_state["_map"] = (fig, out, nc)
+                            [W, E, S, N], lang=_L)
+                        st.session_state["_map"] = (fig, out, nc, _L)
                     except SystemExit as e:  # the script stops with a message
                         st.error(str(e))
 
         if "_map" in st.session_state:
-            fig, out, src = st.session_state["_map"]
+            fig, out, src, map_lang = st.session_state["_map"]
             st.caption(L["map_of"](src))
+            if map_lang != _L:  # drawn before a language switch
+                st.info(L["redraw"])
             st.pyplot(fig, width="stretch")
             if st.button(L["save"], key="map_save"):
                 used = amsr3_map.save_png(fig, os.path.join(HERE, out))

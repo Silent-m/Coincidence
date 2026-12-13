@@ -37,7 +37,7 @@ import earthaccess
 import h5py
 import numpy as np
 
-from icesat2 import BEAMS, RUN_GAP, TIMEOUT, data_url
+from icesat2 import BEAMS, RUN_GAP, TIMEOUT, data_url, open_remote
 
 KEYS = ("bottom", "depth", "subsurface", "kd")   # ATL13 variable names to look for
 WINDOW = (-25.0, 8.0)   # default plotted heights relative to the water surface, m
@@ -218,7 +218,8 @@ def plot(photons, title, path, window=WINDOW, water=None, lat_lim=(-90.0, 90.0))
     fig.suptitle(title + "  (heights not corrected for refraction: true depth ~ 0.75 x apparent)",
                  fontsize=10, color=INK)
     fig.tight_layout()
-    fig.savefig(path, dpi=150)
+    with open(path, "xb") as fh:              # "x": never overwrite
+        fig.savefig(fh, format="png", dpi=150)
     return rows
 
 
@@ -249,7 +250,7 @@ def main():
     fs.client_kwargs["timeout"] = TIMEOUT
 
     def read(url, func):
-        with fs.open(url, "rb", cache_type="blockcache", block_size=args.block_kb * 1024) as fobj:
+        with open_remote(fs, url, args.block_kb) as fobj:
             with h5py.File(fobj, "r") as f:
                 res = func(f, box)
             print(f"  ({getattr(fobj.cache, 'total_requested_bytes', 0) / 1e6:.1f} MB read)")

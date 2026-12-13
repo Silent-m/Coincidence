@@ -56,7 +56,9 @@ BOTTOM = 40             # ATL24 class_ph: 40 = bathymetry (bottom), 41 = sea sur
 # has been added since 2017, so adding it to that date gives UTC directly.
 ATLAS_EPOCH = datetime(2018, 1, 1, tzinfo=timezone.utc)
 SPLIT_MIN = 10.0        # in-box segments farther apart in time are separate crossings
-BLOCK = 2 * 1024 * 1024 # bytes fetched per remote read
+BLOCK = 256 * 1024      # bytes fetched per remote read (small = less traffic, more requests)
+MAX_BLOCKS = 4096       # blocks kept in memory per file, so that no block is fetched twice
+BLOCK_TRIES = 3         # attempts per block
 REPEAT_IS2 = timedelta(days=90, hours=19, minutes=39, seconds=56)  # ICESat-2 track repeat
 REPEAT_AMSR = timedelta(days=48)    # AMSR2/AMSR3 pair pattern repeat
 TRACK_TOL_S = 600       # same track if off the repeat by less than this, seconds
@@ -148,6 +150,26 @@ def data_url(granule):
     return None
 
 
+def open_remote(fs, url, block_kb):
+    """Open a remote file for partial reading.  A block that fails (e.g. a
+    timeout) is asked for again alone, instead of reading the whole file again."""
+    fobj = fs.open(url, "rb", cache_type="blockcache", block_size=block_kb * 1024,
+                   cache_options={"maxblocks": MAX_BLOCKS})
+    fetch = fobj.cache.fetcher
+
+    def patient(start, end):
+        for attempt in range(1, BLOCK_TRIES + 1):
+            try:
+                return fetch(start, end)
+            except Exception as exc:
+                if attempt == BLOCK_TRIES:
+                    raise
+                print(f"    block asked again ({type(exc).__name__})", flush=True)
+
+    fobj.cache.fetcher = patient
+    return fobj
+
+
 def free_name(path):
     """path, or name_2.ext, name_3.ext ... so that an existing file is never overwritten."""
     base, ext = os.path.splitext(path)
@@ -163,6 +185,14 @@ def load_cache():
             return json.load(fh)
     except (OSError, ValueError):
         return {}
+
+
+def save_cache(cache):
+    """Write the cache to a temporary file, then swap it in: a run stopped in
+    the middle of writing cannot leave a broken (and so lost) cache."""
+    with open(CACHE + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump(cache, fh, indent=1)
+    os.replace(CACHE + ".tmp", CACHE)
 
 
 def nearest_pair(t, pairs):
@@ -236,7 +266,7 @@ def main():
     ap.add_argument("--predict-days", type=int, default=365,
                     help="predict crossings up to this many days after today (default 365, 0 = off)")
     ap.add_argument("--block-kb", type=int, default=BLOCK // 1024,
-                    help="size of one remote read, KiB (default 2048); smaller = less over-reading, more requests")
+                    help="size of one remote read, KiB (default 256); smaller = less over-reading, more requests")
     ap.add_argument("--out", default=None,
                     help="CSV (default icesat2_crossings.csv for ATL13, icesat2_atl24_crossings.csv for ATL24)")
     args = ap.parse_args()
@@ -280,8 +310,7 @@ def main():
         else:
             for attempt in range(1, TRIES + 1):
                 try:
-                    with fs.open(url, "rb", cache_type="blockcache",
-                                 block_size=args.block_kb * 1024) as fobj:
+                    with open_remote(fs, url, args.block_kb) as fobj:
                         found, note = crossings_in_file(fobj, args.lat, args.lon, args.half_box,
                                                         args.product)
                         read_mb = getattr(fobj.cache, "total_requested_bytes", 0) / 1e6
@@ -292,8 +321,7 @@ def main():
                 continue                           # not cached, so the next run tries it again
             info = f"  ({read_mb:.1f} MB read)" if read_mb else ""
             cache[name + box] = [dict(c, t=c["t"].isoformat()) for c in found]
-            with open(CACHE, "w", encoding="utf-8") as fh:      # after every granule:
-                json.dump(cache, fh, indent=1)                  # an interrupted run keeps its work
+            save_cache(cache)      # after every granule: an interrupted run keeps its work
         if not found:
             print(f"  {name}: no data inside the box{note}{info}")
         observed += found

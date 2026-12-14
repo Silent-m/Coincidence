@@ -26,6 +26,8 @@ Developed on Kara-Bogaz-Gol (41.3 N, 53.6 E), but not tied to any area.
 - **`amsr3_map.py`** — draws a map of the area from a local AMSR3 L1B file
   (23.8 and 36.42 GHz, V and H) with the shoreline and, optionally, an
   ICESat-2 track. Reads only the part of the file over the area.
+- **`amsr2_map.py`** — the same map from a local AMSR2 L1B file
+  (23.8 and 36.5 GHz, V and H).
 - **`gui.py`** (with `locales.py`) — a simple interface in English or Russian
   for the results above (see below).
 
@@ -68,6 +70,7 @@ python coincidence.py --lat 41.3 --lon 53.6 --out pairs.csv
 python icesat2.py --lat 41.3 --lon 53.6 --pairs pairs.csv --all-pairs
 python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"
 python amsr3_map.py --nc GGWAM3_202510190831A033_S1BTBBGAZ01A26155.nc --lang ru
+python amsr2_map.py --h5 GW1AM2_202510190912_030A_L1SGBTBR_2220220.h5 --track none
 ```
 
 Each script lists its options with `--help`.

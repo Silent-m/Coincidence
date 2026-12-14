@@ -23,6 +23,11 @@ Developed on Kara-Bogaz-Gol (41.3 N, 53.6 E), but not tied to any area.
   files are never downloaded whole. Results are cached between runs.
 - **`bathy_test.py`** — for one ICESat-2 crossing, shows whether the lidar
   sees the bottom: ATL13 depth variables and an ATL03 photon height profile.
+- **`amsr3_map.py`** — draws a map of the area from a local AMSR3 L1B file
+  (23.8 and 36.42 GHz, V and H) with the shoreline and, optionally, an
+  ICESat-2 track. Reads only the part of the file over the area.
+- **`gui.py`** (with `locales.py`) — a simple interface in English or Russian
+  for the results above (see below).
 
 ## Installation
 
@@ -31,6 +36,23 @@ pip install -r requirements.txt
 ```
 
 `coincidence.py` needs nothing beyond Python 3.
+
+On Windows, install Python from python.org (not from the Microsoft Store).
+If `python` is not found afterwards, use `py` instead
+(`py -m pip install -r requirements.txt`).
+
+## Interface
+
+Double-click `start_coincidence.bat`, or run
+
+```
+python -m streamlit run gui.py --server.port 8510 --server.address localhost
+```
+
+The interface opens in the browser and can be used from this computer only.
+It has three tabs: AMSR2/AMSR3 pairs, ICESat-2 crossings, and the AMSR3 map.
+It works offline: it reads the files already in the folder and writes a file
+only when you press "Save PNG". The language can be switched in the sidebar.
 
 ## Accounts
 
@@ -43,8 +65,9 @@ pip install -r requirements.txt
 
 ```
 python coincidence.py --lat 41.3 --lon 53.6 --out pairs.csv
-python icesat2.py --lat 41.3 --lon 53.6 --pairs pairs.csv --all-pairs --block-kb 256
+python icesat2.py --lat 41.3 --lon 53.6 --pairs pairs.csv --all-pairs
 python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"
+python amsr3_map.py --nc GGWAM3_202510190831A033_S1BTBBGAZ01A26155.nc --lang ru
 ```
 
 Each script lists its options with `--help`.
@@ -53,6 +76,8 @@ Each script lists its options with `--help`.
 
 - Data files, results and caches are not part of this repository; the
   scripts recreate them.
+- No script overwrites an existing result: if the name is taken, the new file
+  gets `_2`, `_3` and so on.
 - ICESat-2 photon heights in `bathy_test.py` are not corrected for
   refraction (true depth is about 0.75 × apparent depth). ATLAS also produces
   known receiver echoes about 2.3 m and 4.2 m below strong water returns,

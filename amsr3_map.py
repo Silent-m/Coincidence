@@ -1,5 +1,6 @@
-"""Map of AMSR3 brightness temperatures (23.8 and 36.42 GHz, V and H) over an area,
-from a local AMSR3 L1B file, with the shoreline and an ICESat-2 track.
+"""Map of AMSR3 brightness temperatures (V and H) over an area, from a local AMSR3 L1B file,
+with the shoreline and an ICESat-2 track. Channels: 23.8 and 36.42 GHz (default), or
+6.925, 10.25 (or 10.65) and 89.0 GHz with --set 6-10-89.
 
 Reads only the scans that cross the area (the file is never changed).
 
@@ -7,12 +8,16 @@ Example (Kara-Bogaz-Gol, defaults):
     python amsr3_map.py
     python amsr3_map.py --nc GGWAM3_202510192226D016_S1BTBBGAZ01A26155.nc --track none
     python amsr3_map.py --lang ru      (text in the picture in Russian)
+    python amsr3_map.py --set 6-10-89 --track bathy_20251019_0930_atl13.csv
+    python amsr3_map.py --set 6-10-89 --ten 10.65   (10.65 GHz instead of 10.25)
 
 Inputs:
   --nc     AMSR3 L1B NetCDF file (S1BTBB)
   --shore  shoreline CSV (lon,lat; empty line = break), e.g. kbg_shoreline_gshhs.csv
   --track  ATL13 CSV written by bathy_test.py (columns beam, lat, lon), or "none"
-Output: amsr3_<YYYYMMDD_HHMM>_<A|D>.png (name gets _2, _3 ... if it exists; never overwritten).
+Output: amsr3_<YYYYMMDD_HHMM>_<A|D>.png, with the frequencies added for --set 6-10-89
+(name gets _2, _3 ... if it exists; never overwritten).
+Pixels flagged "RFI_contaminated" (radio interference) in the file are left out and drawn grey.
 """
 
 import argparse
@@ -24,10 +29,17 @@ import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 
-CHANNELS = [("23", "23.8"), ("36", "36.42")]  # channel, frequency in GHz
+# channel sets: AMSR3 channel code, frequency in GHz
+SETS = {
+    "23-36": [("23", "23.8"), ("36", "36.42")],
+    "6-10-89": [("06", "6.925"), ("10u", "10.25"), ("89A", "89.0")],
+}
+CHANNELS = SETS["23-36"]
+TEN = {"10.25": ("10u", "10.25"), "10.65": ("10", "10.65")}
 POLS = ["V", "H"]
 SHORE_COLOR = "black"
 TRACK_COLOR = "#e8590c"
+RFI_COLOR = "#adb5bd"  # pixels left out because of radio interference
 
 # Text inside the picture, English and Russian (console messages stay English)
 TEXT = {
@@ -43,6 +55,7 @@ TEXT = {
         "lat": "Latitude, °N",
         "area": "Kara-Bogaz-Gol",
         "note": "Water is radiometrically cold (dark), land is warm (light)",
+        "rfi": "Radio interference (left out)",
     },
     "ru": {
         "ghz": lambda f: f"{f.replace('.', ',')} ГГц",
@@ -56,6 +69,7 @@ TEXT = {
         "lat": "Широта, ° с. ш.",
         "area": "Кара-Богаз-Гол",
         "note": "Вода радиометрически холодная (тёмная), суша тёплая (светлая)",
+        "rfi": "Радиопомехи (исключены)",
     },
 }
 
@@ -89,9 +103,28 @@ def scaled(ds, rows, cols):
     return np.where(bad, np.nan, raw * scale + offset)
 
 
+def channel_set(name, ten="10.25"):
+    """(channel code, frequency) list of a set; ten picks the 10 GHz channel (10.25 or 10.65)."""
+    return [TEN[ten] if ch.startswith("10") else (ch, fr) for ch, fr in SETS[name]]
+
+
+def cols_for(ch, cols):
+    """89 GHz has two pixels per low-frequency pixel (486 instead of 243 per scan)."""
+    return slice(2 * cols.start, 2 * cols.stop) if ch.startswith("89") else cols
+
+
+def rfi_mask(f, ch, p, rows, cols):
+    """True where the file flags radio interference (bits 0-1 of the Quality value = 2,
+    "RFI_contaminated"); None if the channel has no such flag (89 GHz)."""
+    name = f"Tb_Ch{ch}{p}_Quality"
+    if ch.startswith("89") or name not in f:
+        return None
+    return (f[name][rows, cols_for(ch, cols)].astype(int) & 3) == 2
+
+
 def coords(f, ch, rows, cols):
-    lat = f[f"Latitude_P{ch}"][rows, cols].astype(float)
-    lon = f[f"Longitude_P{ch}"][rows, cols].astype(float)
+    lat = f[f"Latitude_P{ch}"][rows, cols_for(ch, cols)].astype(float)
+    lon = f[f"Longitude_P{ch}"][rows, cols_for(ch, cols)].astype(float)
     bad = (np.abs(lat) > 90) | (np.abs(lon) > 360)
     lat[bad] = np.nan
     lon[bad] = np.nan
@@ -159,10 +192,12 @@ def track_label(path, T):
     return f"{T['track']} {d[:4]}-{d[4:6]}-{d[6:]} {t[:2]}:{t[2:]} UTC ({T['atl13']})"
 
 
-def draw_map(nc, shore_path, track_path, box, lang="en"):
-    """Draw the 2x2 map. Returns (figure, default output name). The file is opened read-only.
-    lang: "en" or "ru", language of the text inside the picture."""
+def draw_map(nc, shore_path, track_path, box, lang="en", channels=None):
+    """Draw the map, one row per channel, V and H. Returns (figure, default output name).
+    The file is opened read-only. lang: "en" or "ru", language of the text inside the picture.
+    channels: list of (channel code, frequency); default 23.8 and 36.42 GHz."""
     W, E, S, N = box
+    channels = channels or CHANNELS
     T = TEXT.get(lang, TEXT["en"])
 
     m = re.search(r"GGWAM3_(\d{12})([AD])", os.path.basename(nc))
@@ -175,10 +210,17 @@ def draw_map(nc, shore_path, track_path, box, lang="en"):
         d2 = (lat23 - (S + N) / 2) ** 2 + (lon23 - (W + E) / 2) ** 2
         when = scan_time(f, int(np.unravel_index(np.nanargmin(d2), d2.shape)[0]))
         data = {}
-        for ch, _ in CHANNELS:
+        rfi_any = False
+        for ch, freq in channels:
             lat, lon = coords(f, ch, rows, cols)
             for p in POLS:
-                data[ch, p] = (lon, lat, scaled(need(f, f"Tb_Ch{ch}{p}"), rows, cols))
+                tb = scaled(need(f, f"Tb_Ch{ch}{p}"), rows, cols_for(ch, cols))
+                rfi = rfi_mask(f, ch, p, rows, cols)
+                if rfi is not None and rfi.any():
+                    tb[rfi] = np.nan
+                    rfi_any = True
+                    print(f"{freq} GHz {p}: {int(rfi.sum())} pixels flagged RFI_contaminated - left out")
+                data[ch, p] = (lon, lat, tb)
 
     shore = read_shore(shore_path) if os.path.exists(shore_path) else None
     if shore is None:
@@ -191,8 +233,11 @@ def draw_map(nc, shore_path, track_path, box, lang="en"):
         else:
             print(f"Track file {track_path} not found - map drawn without it")
 
-    fig, axes = plt.subplots(2, 2, figsize=(11, 9.5), constrained_layout=True)
-    for i, (ch, freq) in enumerate(CHANNELS):
+    cmap = plt.get_cmap("Blues_r").copy()
+    cmap.set_bad(RFI_COLOR)  # missing pixels (radio interference) grey, not white like land
+    fig, axes = plt.subplots(len(channels), 2, figsize=(11, 4.75 * len(channels)),
+                             constrained_layout=True, squeeze=False)
+    for i, (ch, freq) in enumerate(channels):
         name = T["ghz"](freq)
         for j, p in enumerate(POLS):
             ax = axes[i, j]
@@ -200,10 +245,10 @@ def draw_map(nc, shore_path, track_path, box, lang="en"):
             in_map = (lon >= W) & (lon <= E) & (lat >= S) & (lat <= N) & np.isfinite(tb)
             vmin, vmax = (np.nanmin(tb[in_map]), np.nanmax(tb[in_map])) if in_map.any() else (None, None)
             if np.isfinite(lon).all() and np.isfinite(lat).all():
-                im = ax.pcolormesh(lon, lat, tb, shading="nearest", cmap="Blues_r", vmin=vmin, vmax=vmax)
+                im = ax.pcolormesh(lon, lat, tb, shading="nearest", cmap=cmap, vmin=vmin, vmax=vmax)
             else:
                 ok = np.isfinite(lon) & np.isfinite(lat)
-                im = ax.scatter(lon[ok], lat[ok], c=tb[ok], s=40, marker="s", cmap="Blues_r", vmin=vmin, vmax=vmax)
+                im = ax.scatter(lon[ok], lat[ok], c=tb[ok], s=40, marker="s", cmap=cmap, vmin=vmin, vmax=vmax)
             fig.colorbar(im, ax=ax, shrink=0.85, label=T["cbar"])
             if shore is not None:
                 ax.plot(*shore, color=SHORE_COLOR, lw=1.0, label=T["shore"])
@@ -219,14 +264,19 @@ def draw_map(nc, shore_path, track_path, box, lang="en"):
                 print(f"{freq} GHz {p}: {int(in_map.sum())} pixels on the map, {vmin:.1f}-{vmax:.1f} K")
 
     handles, labels = axes[0, 0].get_legend_handles_labels()
+    if rfi_any:
+        from matplotlib.patches import Patch
+        handles.append(Patch(color=RFI_COLOR))
+        labels.append(T["rfi"])
     if handles:
         fig.legend(handles, labels, loc="lower center", ncol=2, markerscale=6, frameon=False,
                    bbox_to_anchor=(0.5, -0.04))
     when_txt = when.strftime("%Y-%m-%d %H:%M UTC") if when else (m.group(1) if m else "")
     fig.suptitle(f"AMSR3 L1B, {when_txt} ({direction}) - {T['area']}\n{T['note']}")
 
-    out = (f"amsr3_{when.strftime('%Y%m%d_%H%M')}_{m.group(2)}.png" if when and m
-           else "amsr3_map.png")
+    tag = "" if channels == SETS["23-36"] else "_" + "-".join(f"{float(fr):g}" for _, fr in channels)
+    out = (f"amsr3_{when.strftime('%Y%m%d_%H%M')}_{m.group(2)}{tag}.png" if when and m
+           else f"amsr3_map{tag}.png")
     return fig, out
 
 
@@ -250,8 +300,12 @@ def main():
     ap.add_argument("--out", help="output PNG (default amsr3_<date>_<time>_<A|D>.png)")
     ap.add_argument("--lang", choices=["en", "ru"], default="en",
                     help="language of the text in the picture")
+    ap.add_argument("--set", choices=list(SETS), default="23-36",
+                    help="channels: 23.8 and 36.42 GHz, or 6.925, 10 and 89 GHz")
+    ap.add_argument("--ten", choices=list(TEN), default="10.25",
+                    help="10 GHz channel for --set 6-10-89 (default 10.25)")
     a = ap.parse_args()
-    fig, out = draw_map(a.nc, a.shore, a.track, a.box, a.lang)
+    fig, out = draw_map(a.nc, a.shore, a.track, a.box, a.lang, channel_set(a.set, a.ten))
     save_png(fig, a.out or out)
 
 

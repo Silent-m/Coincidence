@@ -1,19 +1,22 @@
-"""Map of AMSR2 brightness temperatures (23.8 and 36.5 GHz, V and H) over an area,
-from a local AMSR2 L1B file, with the shoreline and an ICESat-2 track.
+"""Map of AMSR2 brightness temperatures (V and H) over an area, from a local AMSR2 L1B file,
+with the shoreline and an ICESat-2 track. Channels: 23.8 and 36.5 GHz (default), or
+6.9, 10.65 and 89.0 GHz (89A) with --set 6-10-89.
 
 Same layout as amsr3_map.py. The file is opened read-only and never changed.
 
 Example (Kara-Bogaz-Gol, 19 Oct 2025 ascending, defaults):
     python amsr2_map.py
     python amsr2_map.py --lang ru      (text in the picture in Russian)
+    python amsr2_map.py --set 6-10-89
 
 Inputs:
   --h5     AMSR2 L1B HDF5 file (L1SGBTBR)
   --shore  shoreline CSV (lon,lat; empty line = break), e.g. kbg_shoreline_gshhs.csv
   --track  ATL13 CSV written by bathy_test.py (columns beam, lat, lon), or "none"
-Output: amsr2_<YYYYMMDD_HHMM>_<A|D>.png (name gets _2, _3 ... if it exists; never overwritten).
+Output: amsr2_<YYYYMMDD_HHMM>_<A|D>.png, with the frequencies added for --set 6-10-89
+(name gets _2, _3 ... if it exists; never overwritten).
 
-Geolocation: AMSR2 L1B stores positions only for the 89 GHz pixels. The 23.8 and 36.5 GHz
+Geolocation: AMSR2 L1B stores positions only for the 89 GHz pixels. The 6.9-36.5 GHz
 positions are calculated from the 89A positions with the co-registration parameters A1 and A2
 stored in the file (JAXA Level 1 format specification). Without them the map is 5-7 km off.
 """
@@ -29,14 +32,18 @@ import numpy as np
 
 from amsr3_map import TEXT, read_shore, read_track, save_png, track_label
 
-CHANNELS = ["23.8", "36.5"]  # GHz, as in the AMSR2 variable names
+# channel sets, GHz as in the AMSR2 variable names (10.7 = the 10.65 GHz channel)
+SETS = {"23-36": ["23.8", "36.5"], "6-10-89": ["6.9", "10.7", "89.0"]}
+CHANNELS = SETS["23-36"]
+LABEL = {"10.7": "10.65"}  # frequency shown in the picture
 POLS = ["V", "H"]
 SHORE_COLOR = "black"
 TRACK_COLOR = "#e8590c"
 LAT89A = "Latitude of Observation Point for 89A"
 LON89A = "Longitude of Observation Point for 89A"
 LEAP_SINCE_1993 = 10  # leap seconds between 1993-01-01 and 2017-2026 ("Scan Time" is TAI93)
-COREG_KEY = {"23.8": "23G", "36.5": "36G"}  # names inside CoRegistrationParameterA1 / A2
+COREG_KEY = {"6.9": "6G", "7.3": "7G", "10.7": "10G", "18.7": "18G",
+             "23.8": "23G", "36.5": "36G"}  # names inside CoRegistrationParameterA1 / A2
 
 
 def need(f, name):
@@ -92,6 +99,26 @@ def low_freq_coords(lat89, lon89, a1, a2):
     return np.degrees(np.arcsin(pt[..., 2])), np.degrees(np.arctan2(pt[..., 1], pt[..., 0]))
 
 
+def tb_name(freq, p):
+    """AMSR2 variable name; 89 GHz uses the A-scan (its positions are stored in the file)."""
+    if freq == "89.0":
+        return f"Brightness Temperature (89.0GHz-A,{p})"
+    return f"Brightness Temperature ({freq}GHz,{p})"
+
+
+def positions(freq, lat89, lon89, a1, a2, who=""):
+    """Pixel positions of one channel: 89A as stored, lower frequencies from 89A + co-registration."""
+    if freq == "89.0":
+        return lat89, lon89
+    k = COREG_KEY[freq]
+    if k in a1 and k in a2:
+        print(f"{who}{freq} GHz positions: co-registration A1 = {a1[k]}, A2 = {a2[k]}")
+        return low_freq_coords(lat89, lon89, a1[k], a2[k])
+    print(f"{who}{freq} GHz: no co-registration parameters in the file - "
+          "89A pixels 1, 3, 5 ... used (map 5-7 km off)")
+    return lat89[:, 0::2], lon89[:, 0::2]
+
+
 def scaled(ds, rows, cols):
     """Read a block of a uint16 Tb variable and convert to kelvin (NaN = missing)."""
     raw = ds[rows, cols].astype(float)
@@ -108,9 +135,10 @@ def scan_time(f, row):
     return datetime(1993, 1, 1) + timedelta(seconds=t - LEAP_SINCE_1993)
 
 
-def draw_map(h5, shore_path, track_path, box, lang="en"):
-    """Draw the 2x2 map. Returns (figure, default output name)."""
+def draw_map(h5, shore_path, track_path, box, lang="en", channels=None):
+    """Draw the map, one row per channel, V and H. Returns (figure, default output name)."""
     W, E, S, N = box
+    channels = channels or CHANNELS
     T = TEXT.get(lang, TEXT["en"])
 
     m = re.search(r"GW1AM2_(\d{12})_\d{3}([AD])", os.path.basename(h5))
@@ -119,17 +147,8 @@ def draw_map(h5, shore_path, track_path, box, lang="en"):
     with h5py.File(h5, "r") as f:
         lat89, lon89 = read_89a(f)
         a1, a2 = coreg(f, "CoRegistrationParameterA1"), coreg(f, "CoRegistrationParameterA2")
-        pos = {}
-        for freq in CHANNELS:
-            k = COREG_KEY[freq]
-            if k in a1 and k in a2:
-                pos[freq] = low_freq_coords(lat89, lon89, a1[k], a2[k])
-                print(f"{freq} GHz positions: co-registration A1 = {a1[k]}, A2 = {a2[k]}")
-            else:
-                pos[freq] = (lat89[:, 0::2], lon89[:, 0::2])
-                print(f"{freq} GHz: no co-registration parameters in the file - "
-                      "89A pixels 1, 3, 5 ... used (map 5-7 km off)")
-        lat_all, lon_all = pos[CHANNELS[0]]
+        pos = {freq: positions(freq, lat89, lon89, a1, a2) for freq in channels}
+        lat_all, lon_all = pos[channels[0]]  # the block is found on the first (low) channel
         margin = 0.3
         inside = ((lat_all >= S - margin) & (lat_all <= N + margin)
                   & (lon_all >= W - margin) & (lon_all <= E + margin))
@@ -143,10 +162,11 @@ def draw_map(h5, shore_path, track_path, box, lang="en"):
         d2 = (lat_all - (S + N) / 2) ** 2 + (lon_all - (W + E) / 2) ** 2
         when = scan_time(f, int(np.unravel_index(np.nanargmin(d2), d2.shape)[0]))
         data = {}
-        for freq in CHANNELS:
-            lat, lon = pos[freq][0][rows, cols], pos[freq][1][rows, cols]
+        for freq in channels:
+            c = slice(2 * cols.start, 2 * cols.stop) if freq == "89.0" else cols  # 486 vs 243 pixels
+            lat, lon = pos[freq][0][rows, c], pos[freq][1][rows, c]
             for p in POLS:
-                tb = scaled(need(f, f"Brightness Temperature ({freq}GHz,{p})"), rows, cols)
+                tb = scaled(need(f, tb_name(freq, p)), rows, c)
                 if tb.shape != lat.shape:
                     raise SystemExit(f"{freq} GHz {p}: {tb.shape} pixels but {lat.shape} positions")
                 data[freq, p] = (lon, lat, tb)
@@ -162,8 +182,9 @@ def draw_map(h5, shore_path, track_path, box, lang="en"):
         else:
             print(f"Track file {track_path} not found - map drawn without it")
 
-    fig, axes = plt.subplots(2, 2, figsize=(11, 9.5), constrained_layout=True)
-    for i, freq in enumerate(CHANNELS):
+    fig, axes = plt.subplots(len(channels), 2, figsize=(11, 4.75 * len(channels)),
+                             constrained_layout=True, squeeze=False)
+    for i, freq in enumerate(channels):
         for j, p in enumerate(POLS):
             ax = axes[i, j]
             lon, lat, tb = data[freq, p]
@@ -182,7 +203,7 @@ def draw_map(h5, shore_path, track_path, box, lang="en"):
             ax.set_xlim(W, E)
             ax.set_ylim(S, N)
             ax.set_aspect(1 / np.cos(np.radians((S + N) / 2)))
-            ax.set_title(T["panel"](T["ghz"](freq), p))
+            ax.set_title(T["panel"](T["ghz"](LABEL.get(freq, freq)), p))
             ax.set_xlabel(T["lon"])
             ax.set_ylabel(T["lat"])
             if in_map.any():
@@ -195,8 +216,10 @@ def draw_map(h5, shore_path, track_path, box, lang="en"):
     when_txt = when.strftime("%Y-%m-%d %H:%M UTC") if when else (m.group(1) if m else "")
     fig.suptitle(f"AMSR2 L1B, {when_txt} ({direction}) - {T['area']}\n{T['note']}")
 
-    out = (f"amsr2_{when.strftime('%Y%m%d_%H%M')}_{m.group(2)}.png" if when and m
-           else "amsr2_map.png")
+    tag = "" if channels == SETS["23-36"] else "_" + "-".join(
+        f"{float(LABEL.get(fr, fr)):g}" for fr in channels)
+    out = (f"amsr2_{when.strftime('%Y%m%d_%H%M')}_{m.group(2)}{tag}.png" if when and m
+           else f"amsr2_map{tag}.png")
     return fig, out
 
 
@@ -211,8 +234,10 @@ def main():
     ap.add_argument("--out", help="output PNG (default amsr2_<date>_<time>_<A|D>.png)")
     ap.add_argument("--lang", choices=["en", "ru"], default="en",
                     help="language of the text in the picture")
+    ap.add_argument("--set", choices=list(SETS), default="23-36",
+                    help="channels: 23.8 and 36.5 GHz, or 6.9, 10.65 and 89 GHz")
     a = ap.parse_args()
-    fig, out = draw_map(a.h5, a.shore, a.track, a.box, a.lang)
+    fig, out = draw_map(a.h5, a.shore, a.track, a.box, a.lang, SETS[a.set])
     save_png(fig, a.out or out)
 
 

@@ -26,8 +26,13 @@ Developed on Kara-Bogaz-Gol (41.3 N, 53.6 E), but not tied to any area.
 - **`amsr3_map.py`** — draws a map of the area from a local AMSR3 L1B file
   (23.8 and 36.42 GHz, V and H) with the shoreline and, optionally, an
   ICESat-2 track. Reads only the part of the file over the area.
+  `--set 6-10-89` shows 6.925, 10.25 (or `--ten 10.65`) and 89 GHz instead.
+  Pixels flagged as radio interference are left out (grey).
 - **`amsr2_map.py`** — the same map from a local AMSR2 L1B file
-  (23.8 and 36.5 GHz, V and H).
+  (23.8 and 36.5 GHz, V and H; `--set 6-10-89` for 6.9, 10.65 and 89 GHz).
+- **`track_profile.py`** — brightness temperatures of AMSR2 and AMSR3 along
+  an ICESat-2 track (nearest pixel every 1 km), with the water stretches from
+  ATL13 and the shoreline. Writes a PNG and a CSV. Same `--set` and `--ten`.
 - **`gui.py`** (with `locales.py`) — a simple interface in English or Russian
   for the results above (see below).
 
@@ -71,6 +76,7 @@ python icesat2.py --lat 41.3 --lon 53.6 --pairs pairs.csv --all-pairs
 python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"
 python amsr3_map.py --nc GGWAM3_202510190831A033_S1BTBBGAZ01A26155.nc --lang ru
 python amsr2_map.py --h5 GW1AM2_202510190912_030A_L1SGBTBR_2220220.h5 --track none
+python track_profile.py --set 6-10-89
 ```
 
 Each script lists its options with `--help`.

@@ -32,6 +32,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import amsr2_map as a2
+import paths
 import amsr3_map as a3
 
 KM_PER_DEG = 111.32
@@ -215,6 +216,8 @@ def main():
     ap.add_argument("--ten", choices=list(a3.TEN), default="10.25",
                     help="AMSR3 10 GHz channel for --set 6-10-89 (default 10.25)")
     a = ap.parse_args()
+    a.h5, a.nc = paths.find(a.h5, "amsr2"), paths.find(a.nc, "amsr3")
+    a.track, a.shore = paths.find(a.track, "bathy"), paths.find(a.shore, "shoreline")
     T = {**a3.TEXT[a.lang], **TEXT[a.lang]}
     chans = channel_set(a.set, a.ten)
 
@@ -280,7 +283,8 @@ def main():
     fig.suptitle(f"{T['title']} {track_label_short(a.track)} - {T['area']}\n{T['nearest']}")
 
     tag = "" if a.set == "23-36" else "_" + "-".join(f"{float(f3):g}" for _, _, f3 in chans)
-    stem = free_stem(a.out or (f"profile_{m.group(1)}_{m.group(2)}{tag}" if m else f"profile{tag}"))
+    stem = free_stem(paths.new(a.out or (f"profile_{m.group(1)}_{m.group(2)}{tag}" if m else f"profile{tag}"),
+                               "profiles"))
     with open(stem + ".png", "xb") as fh:  # "x": never overwrite
         fig.savefig(fh, format="png", dpi=150, bbox_inches="tight")
     with open(stem + ".csv", "x", newline="", encoding="utf-8") as fh:

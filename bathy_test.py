@@ -37,6 +37,7 @@ import earthaccess
 import h5py
 import numpy as np
 
+import paths
 from icesat2 import BEAMS, RUN_GAP, TIMEOUT, data_url, open_remote
 
 KEYS = ("bottom", "depth", "subsurface", "kd")   # ATL13 variable names to look for
@@ -256,8 +257,9 @@ def main():
             print(f"  ({getattr(fobj.cache, 'total_requested_bytes', 0) / 1e6:.1f} MB read)")
             return res
 
-    stem = free_stem(f"bathy_{t:%Y%m%d_%H%M}")     # never overwrite earlier outputs
-    if stem != f"bathy_{t:%Y%m%d_%H%M}":
+    base = paths.new(f"bathy_{t:%Y%m%d_%H%M}", "bathy")
+    stem = free_stem(base)     # never overwrite earlier outputs
+    if stem != base:
         print(f"Earlier outputs exist; this run writes {stem}*")
     water = {}
     if urls["ATL13"]:

@@ -29,6 +29,8 @@ import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 
+import paths
+
 # channel sets: AMSR3 channel code, frequency in GHz
 SETS = {
     "23-36": [("23", "23.8"), ("36", "36.42")],
@@ -305,8 +307,9 @@ def main():
     ap.add_argument("--ten", choices=list(TEN), default="10.25",
                     help="10 GHz channel for --set 6-10-89 (default 10.25)")
     a = ap.parse_args()
-    fig, out = draw_map(a.nc, a.shore, a.track, a.box, a.lang, channel_set(a.set, a.ten))
-    save_png(fig, a.out or out)
+    fig, out = draw_map(paths.find(a.nc, "amsr3"), paths.find(a.shore, "shoreline"),
+                        paths.find(a.track, "bathy"), a.box, a.lang, channel_set(a.set, a.ten))
+    save_png(fig, paths.new(a.out or out, "maps"))
 
 
 if __name__ == "__main__":

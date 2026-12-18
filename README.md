@@ -10,13 +10,24 @@ Currently supported:
 | AMSR2 (microwave radiometer) | GCOM-W | JAXA G-Portal | L1B / L1R |
 | AMSR3 (microwave radiometer) | GOSAT-GW | JAXA G-Portal | L1B / L1R |
 | ATLAS (photon-counting lidar) | ICESat-2 | NASA Earthdata | ATL13, ATL03 |
+| MODIS (infrared radiometer) | Aqua, Terra | NASA Earthdata | MxD11_L2, MxD07_L2, L2P |
+| VIIRS (infrared radiometer) | SNPP, NOAA-20, NOAA-21 | NASA Earthdata | VNP21 / VJ121 / VJ221, L2P |
 
 Developed on Kara-Bogaz-Gol (41.3 N, 53.6 E), but not tied to any area.
 
 ## Scripts
 
 - **`coincidence.py`** — searches the G-Portal catalogue and pairs AMSR2 and
-  AMSR3 overpasses of a point within a chosen time gap. Standard library only.
+  AMSR3 overpasses of an area within a chosen time gap. The area is a point
+  (`--lat --lon`), a box (`--box W E S N`) or a circle
+  (`--circle LON LAT KM`). `--min-cover` keeps only overpasses that cover at
+  least this percentage of the area, judged from the swath outline in the
+  catalogue. Standard library only.
+- **`amsr3_get.py`** — downloads AMSR3 L1B data over an area through SFTP
+  (JAXA G-Portal): only the scans, pixels and channels over the area, never
+  whole files. Same area options; `--min-cover` is judged here from the real
+  pixels. Writes one `.nc` per pass and one `.txt` per frequency.
+  `--search-only` lists the passes without logging in.
 - **`icesat2.py`** — finds ICESat-2 crossings of the point (ATL13 by default),
   matches them to the AMSR2/AMSR3 pairs, and predicts future crossings from
   the orbit repeat cycles. Reads only latitude, longitude and time remotely;
@@ -33,8 +44,15 @@ Developed on Kara-Bogaz-Gol (41.3 N, 53.6 E), but not tied to any area.
 - **`track_profile.py`** — brightness temperatures of AMSR2 and AMSR3 along
   an ICESat-2 track (nearest pixel every 1 km), with the water stretches from
   ATL13 and the shoreline. Writes a PNG and a CSV. Same `--set` and `--ten`.
+- **`ir_search.py`** — lists MODIS and VIIRS Level 2 infrared products (land
+  and water temperature, water vapour) over a box and period, with times and
+  sizes. Search only; nothing is downloaded.
+- **`modis_map.py`** — map of the area from local MODIS or VIIRS files: land
+  temperature, water temperature, and water vapour (MODIS) or view angle
+  (VIIRS), with the shoreline.
 - **`gui.py`** (with `locales.py`) — a simple interface in English or Russian
-  for the results above (see below).
+  (see below).
+- **`paths.py`** — the folder layout used by all scripts (see below).
 
 ## Installation
 
@@ -42,41 +60,88 @@ Developed on Kara-Bogaz-Gol (41.3 N, 53.6 E), but not tied to any area.
 pip install -r requirements.txt
 ```
 
-`coincidence.py` needs nothing beyond Python 3.
+`coincidence.py` needs nothing beyond Python 3. `pyhdf` is needed only for
+MODIS files. `amsr3_get.py` uses the OpenSSH client that comes with
+Windows 10 and 11 (`ssh`).
 
 On Windows, install Python from python.org (not from the Microsoft Store).
 If `python` is not found afterwards, use `py` instead
 (`py -m pip install -r requirements.txt`).
 
+## Folders
+
+Program files stay at the top of the project folder. Data and results are
+kept in subfolders:
+
+| Folder | Contents |
+|---|---|
+| `data/amsr2`, `data/amsr3` | AMSR2 and AMSR3 files |
+| `data/amsr3_subsets` | area subsets written by `amsr3_get.py` |
+| `data/modis`, `data/viirs` | infrared files |
+| `data/shoreline` | shoreline files |
+| `results/pairs` | AMSR2/AMSR3 pair lists |
+| `results/icesat2` | ICESat-2 crossings |
+| `results/bathy` | `bathy_test.py` output |
+| `results/maps`, `results/profiles` | maps and track profiles |
+| `results/ir_passes` | `ir_search.py` lists |
+
+A file name given without a folder is looked for as given, then in its
+subfolder, then at the top of the project folder, so older files left at the
+top are still found. New results are written into their subfolder (created
+if missing). A name with a folder, e.g. `--out D:\temp\pairs.csv`, is used as
+given. These folders are not part of the repository.
+
 ## Interface
 
-Double-click `start_coincidence.bat`, or run
+Double-click `start_coincidence.pyw`, or a desktop shortcut to it. The
+interface opens in the browser and no console window stays open. Stop it with
+the Exit button in the sidebar: closing the browser tab does not stop it.
+If it is already running, the launcher only opens the page again.
+
+`start_coincidence.bat` starts the same interface with a console window,
+which shows error messages. Or run
 
 ```
 python -m streamlit run gui.py --server.port 8510 --server.address localhost
 ```
 
-The interface opens in the browser and can be used from this computer only.
-It has three tabs: AMSR2/AMSR3 pairs, ICESat-2 crossings, and the AMSR3 map.
-It works offline: it reads the files already in the folder and writes a file
-only when you press "Save PNG". The language can be switched in the sidebar.
+The interface can be used from this computer only. Tabs:
+
+- **Pairs** — AMSR2/AMSR3 pair lists, filtered by time gap and day / night,
+  and a new pair search for a box or circle with a coverage limit (needs the
+  internet; the new list goes to `results/pairs`).
+- **ICESat-2** — ICESat-2 crossings.
+- **Download** — AMSR3 area download over SFTP (as `amsr3_get.py`). The
+  user name and key file are typed each time and never stored.
+- **Map** — AMSR3 map from a local file; "Save PNG" writes it to
+  `results/maps`.
+
+The language can be switched in the sidebar.
 
 ## Accounts
 
 - **JAXA G-Portal** (https://www.gportal.jaxa.jp/) for AMSR2 and AMSR3 data.
-- **NASA Earthdata** (https://urs.earthdata.nasa.gov/) for ICESat-2 data.
-  The user name and password are asked at run time and never stored. The login
-  token is sent only to `https` hosts under `nasa.gov`.
+  Downloads use SFTP with a key file. The key is read only by `ssh` and is
+  never stored by the scripts; the server key is checked before each
+  connection.
+- **NASA Earthdata** (https://urs.earthdata.nasa.gov/) for ICESat-2, MODIS
+  and VIIRS data. The user name and password are asked at run time and never
+  stored. The login token is sent only to `https` hosts under `nasa.gov`.
 
 ## Examples
 
 ```
 python coincidence.py --lat 41.3 --lon 53.6 --out pairs.csv
+python coincidence.py --box 52.3 55.2 40.2 42.7 --min-cover 90 --start 2025-09-01 --end 2025-10-31
 python icesat2.py --lat 41.3 --lon 53.6 --pairs pairs.csv --all-pairs
+python amsr3_get.py --start 2025-09-18 --search-only
+python amsr3_get.py --start 2025-09-18 --user NAME --key "C:\keys\privatekey.key"
 python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"
 python amsr3_map.py --nc GGWAM3_202510190831A033_S1BTBBGAZ01A26155.nc --lang ru
 python amsr2_map.py --h5 GW1AM2_202510190912_030A_L1SGBTBR_2220220.h5 --track none
 python track_profile.py --set 6-10-89
+python ir_search.py --start 2025-09-18 --ref "2025-09-18 22:31"
+python modis_map.py --lst VJ121.A2025261.2230.002.2025262134233.nc --sst 20250918223000-STAR-L2P_GHRSST-SSTsubskin-VIIRS_N20-ACSPO_V2.80-v02.0-fv01.0.nc
 ```
 
 Each script lists its options with `--help`.

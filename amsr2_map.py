@@ -30,6 +30,7 @@ import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 
+import paths
 from amsr3_map import TEXT, read_shore, read_track, save_png, track_label
 
 # channel sets, GHz as in the AMSR2 variable names (10.7 = the 10.65 GHz channel)
@@ -237,8 +238,9 @@ def main():
     ap.add_argument("--set", choices=list(SETS), default="23-36",
                     help="channels: 23.8 and 36.5 GHz, or 6.9, 10.65 and 89 GHz")
     a = ap.parse_args()
-    fig, out = draw_map(a.h5, a.shore, a.track, a.box, a.lang, SETS[a.set])
-    save_png(fig, a.out or out)
+    fig, out = draw_map(paths.find(a.h5, "amsr2"), paths.find(a.shore, "shoreline"),
+                        paths.find(a.track, "bathy"), a.box, a.lang, SETS[a.set])
+    save_png(fig, paths.new(a.out or out, "maps"))
 
 
 if __name__ == "__main__":

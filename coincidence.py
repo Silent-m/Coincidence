@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
 """
 coincidence.py - dates on which AMSR2 (GCOM-W) and AMSR3 (GOSAT-GW)
-observed the same point close in time.
+observed the same area close in time.
 
 The JAXA G-Portal catalogue is searched (no account needed for searching) for
-L1B half-orbit granules of both sensors that cover the point.  Granules are
+L1B half-orbit granules of both sensors that touch the area.  Granules are
 paired by pass direction, the overpass time of each is estimated, and every
 pair is written to a CSV file with its time gap.
 
-The point is given with --lat and --lon (e.g. 41.3 53.6 for Kara-Bogaz-Gol).
+The area is a point (--lat --lon, a small box of +-half-box around it), a box
+(--box W E S N) or a circle (--circle LON LAT RADIUS_KM).  With --min-cover a
+pass is kept only if at least that part of the area (%) lies inside the outline
+of the pass given by the catalogue (rough; the exact coverage is known only
+from the data).
 
 Usage (PowerShell):
     python coincidence.py --lat 41.3 --lon 53.6                # 2025-08-11 .. today, 0-10 min
     python coincidence.py --lat 41.3 --lon 53.6 --min-gap 5 --max-gap 20
     python coincidence.py --lat 41.3 --lon 53.6 --start 2026-01-01 --end 2026-03-31
+    python coincidence.py --box 52.3 55.2 40.2 42.7 --min-cover 90 --start 2025-09-01 --end 2025-10-31
+    python coincidence.py --circle 53.6 41.3 60 --min-cover 100
     python coincidence.py --lat 41.3 --lon 53.6 --probe        # show raw catalogue records
 
 Only the Python standard library is used.
@@ -38,6 +44,8 @@ import urllib.request
 import zlib
 from datetime import datetime, timedelta, timezone
 
+import paths
+
 BASE = "https://csw.gportal.jaxa.jp"                # G-Portal catalogue (since Oct 2026)
 AMSR2_ID = {"L1B": "11001001", "L1R": "11001002"}   # G-Portal dataset IDs
 AMSR3_ID = {"L1B": "31001001", "L1R": "31001002"}
@@ -45,6 +53,9 @@ INCLINATION = {"AMSR2": 98.19, "AMSR3": 98.06}      # orbit inclination, deg
 HALF_ORBIT_MIN = (45.0, 56.0)   # a full half-orbit scene lasts ~49-51 min
 PAIR_WINDOW_MIN = 100.0         # same-direction passes farther apart are not a pair
 RECEIVED = 0                    # bytes received from the catalogue in this run
+KM = 111.32                     # km per degree of latitude
+R_EARTH = 6371.0                # km
+GRID_POINTS = 900               # about this many test points over the area for coverage
 
 
 # ----------------------------------------------------------------- HTTP
@@ -71,6 +82,219 @@ def get_json(path, params=None, tries=4):
             time.sleep(5 * attempt)
 
 
+# ---------------------------------------------------------------- area
+
+class Area:
+    """Box (W, E, S, N in degrees) or circle (centre lon, lat in degrees, radius in km)."""
+
+    def __init__(self, box=None, circle=None):
+        if circle is not None:
+            lon, lat, r = map(float, circle)
+            if not (-180 <= lon <= 180 and -85 <= lat <= 85 and 0 < r <= 2000):
+                raise ValueError("circle: lon -180..180, lat -85..85, radius 1-2000 km")
+            self.circle = (lon, lat, r)
+            dlat = r / KM
+            dlon = r / (KM * math.cos(math.radians(lat)))
+            self.bbox = (lon - dlon, lon + dlon, lat - dlat, lat + dlat)
+            self.centre = (lon, lat)
+        else:
+            W, E, S, N = map(float, box)
+            if not (-180 <= W < E <= 180 and -90 <= S < N <= 90):
+                raise ValueError("box: West < East, South < North")
+            self.circle = None
+            self.bbox = (W, E, S, N)
+            self.centre = ((W + E) / 2, (S + N) / 2)
+
+    def contains(self, lon, lat):
+        """True if one point (degrees) lies in the area."""
+        if self.circle is None:
+            W, E, S, N = self.bbox
+            return W <= lon <= E and S <= lat <= N
+        x, y = project(lon, lat, self.centre)
+        return math.hypot(x, y) <= self.circle[2]
+
+    def text(self):
+        if self.circle is None:
+            return "box W %g E %g S %g N %g" % self.bbox
+        return "circle centre %g E %g N, radius %g km" % self.circle
+
+
+def unit(lon, lat):
+    """Point on the unit sphere."""
+    p, l = math.radians(lat), math.radians(lon)
+    return math.cos(p) * math.cos(l), math.cos(p) * math.sin(l), math.sin(p)
+
+
+def frame(centre):
+    """Centre, east and north directions of a flat map centred on the area."""
+    l0, p0 = math.radians(centre[0]), math.radians(centre[1])
+    return (unit(*centre), (-math.sin(l0), math.cos(l0), 0.0),
+            (-math.sin(p0) * math.cos(l0), -math.sin(p0) * math.sin(l0), math.cos(p0)))
+
+
+def project_unit(v, fr):
+    """Position in km on a flat map centred on the area (azimuthal equidistant: true
+    distance and direction from the centre). Works across the date line and near the
+    poles. None for the point opposite the centre."""
+    c, e, n = fr
+    d = math.acos(max(-1.0, min(1.0, v[0] * c[0] + v[1] * c[1] + v[2] * c[2])))
+    if d < 1e-12:
+        return 0.0, 0.0
+    if math.pi - d < 1e-6:
+        return None
+    k = R_EARTH * d / math.sin(d)
+    return (k * (v[0] * e[0] + v[1] * e[1] + v[2] * e[2]),
+            k * (v[0] * n[0] + v[1] * n[1] + v[2] * n[2]))
+
+
+def project(lon, lat, centre):
+    return project_unit(unit(lon, lat), frame(centre))
+
+
+def make_grid(area):
+    """Test points over the area for the coverage: (centre, [(x, y) km, ...])."""
+    W, E, S, N = area.bbox
+    lat_c = area.centre[1]
+    w = (E - W) * KM * math.cos(math.radians(lat_c))
+    h = (N - S) * KM
+    step = math.sqrt(w * h / GRID_POINTS)
+    nx, ny = max(1, round(w / step)), max(1, round(h / step))
+    pts = []
+    for j in range(ny):
+        lat = S + (j + 0.5) * (N - S) / ny
+        for i in range(nx):
+            lon = W + (i + 0.5) * (E - W) / nx
+            if area.contains(lon, lat):
+                pts.append(project(lon, lat, area.centre))
+    return area.centre, pts
+
+
+def outline_rings(feature):
+    """Outline of a granule from the catalogue record: list of rings [(lon, lat), ...],
+    or None if the record has no usable outline (GeoJSON Polygon or MultiPolygon)."""
+    g = feature.get("geometry") if isinstance(feature, dict) else None
+    if not isinstance(g, dict):
+        return None
+    coords = g.get("coordinates")
+    polys = {"Polygon": [coords], "MultiPolygon": coords}.get(g.get("type"))
+    rings = []
+    try:
+        for poly in polys:
+            for ring in poly:
+                pts = [(float(v[0]), float(v[1])) for v in ring]
+                if len(pts) < 3 or any(not (-360 <= x <= 360 and -90 <= y <= 90)
+                                       for x, y in pts):
+                    return None
+                rings.append(pts)
+    except (TypeError, ValueError, IndexError):
+        return None
+    return rings or None
+
+
+SEGMENT_KM = 200    # outline edges are cut into pieces of at most this length on the flat map
+
+
+def _edge(va, pa, vb, pb, fr, out, depth=0):
+    """Projected points of the edge va -> vb (a great circle), vb not included. The edge is
+    cut in halves until each piece is short on the flat map: far from the area the map
+    stretches, and one long straight line there could cut across the area."""
+    if pa is None or pb is None:
+        raise ValueError("outline passes through the point opposite the area")
+    if depth >= 14 or (pa[0] - pb[0]) ** 2 + (pa[1] - pb[1]) ** 2 <= SEGMENT_KM ** 2:
+        out.append(pa)
+        return
+    m = [a + b for a, b in zip(va, vb)]
+    r = math.sqrt(sum(x * x for x in m))
+    if r < 1e-9:                                # opposite points: no defined edge
+        raise ValueError("outline edge between opposite points")
+    m = [x / r for x in m]
+    pm = project_unit(m, fr)
+    _edge(va, pa, m, pm, fr, out, depth + 1)
+    _edge(m, pm, vb, pb, fr, out, depth + 1)
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _arcs_cross(a1, a2, b1, b2):
+    """Do the great-circle arcs a1-a2 and b1-b2 cross?"""
+    n1, n2 = _cross(a1, a2), _cross(b1, b2)
+    m = _cross(n1, n2)
+    r = math.sqrt(_dot(m, m))
+    if r < 1e-12:
+        return False
+    for s in (1, -1):
+        x = (s * m[0] / r, s * m[1] / r, s * m[2] / r)
+        if (_dot(_cross(a1, x), n1) >= 0 and _dot(_cross(x, a2), n1) >= 0
+                and _dot(_cross(b1, x), n2) >= 0 and _dot(_cross(x, b2), n2) >= 0):
+            return True
+    return False
+
+
+def _inside_on_sphere(p, vrings):
+    """Is point p inside the outline? Counted on the globe: crossings of the arc from p to a
+    reference point that lies far from the whole outline (taken as outside)."""
+    dense = []
+    for ring in vrings:
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            k = max(1, int(math.degrees(math.acos(max(-1.0, min(1.0, _dot(a, b)))))))
+            for i in range(k):
+                v = [a[j] * (k - i) + b[j] * i for j in range(3)]
+                r = math.sqrt(_dot(v, v)) or 1.0
+                dense.append((v[0] / r, v[1] / r, v[2] / r))
+    cands = [(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1)
+             if (x, y, z) != (0, 0, 0)]
+    cands = [tuple(c / math.sqrt(_dot((x, y, z), (x, y, z))) for c in (x, y, z))
+             for x, y, z in cands]
+    cands = [c for c in cands if _dot(c, p) > -0.99]          # arc p -> c must be defined
+    ref = min(cands, key=lambda c: max(_dot(c, d) for d in dense))
+    n = sum(_arcs_cross(p, ref, a, b)
+            for ring in vrings for a, b in zip(ring, ring[1:] + ring[:1]))
+    return n % 2 == 1
+
+
+def outline_cover(feature, grid):
+    """Part of the area (0..1) inside the granule outline, or None if the record has
+    no usable outline. grid: result of make_grid. Outline edges are taken as great circles."""
+    centre, pts = grid
+    rings = outline_rings(feature)
+    if rings is None or not pts:
+        return None
+    fr = frame(centre)
+    ylo, yhi = min(y for _, y in pts), max(y for _, y in pts)
+    edges = []                                  # only edges at the height of the area
+    vrings = [[unit(x, y) for x, y in ring] for ring in rings]
+    try:
+        for vs in vrings:
+            ps = [project_unit(v, fr) for v in vs]
+            xy = []
+            for k in range(len(vs)):
+                _edge(vs[k], ps[k], vs[(k + 1) % len(vs)], ps[(k + 1) % len(vs)], fr, xy)
+            for (x1, y1), (x2, y2) in zip(xy, xy[1:] + xy[:1]):
+                if min(y1, y2) <= yhi and max(y1, y2) >= ylo and y1 != y2:
+                    edges.append((x1, y1, x2, y2))
+    except ValueError:
+        return None
+    hits = 0
+    for x, y in pts:                            # count outline crossings to the east
+        inside = False
+        for x1, y1, x2, y2 in edges:
+            if (y1 > y) != (y2 > y) and x1 + (y - y1) * (x2 - x1) / (y2 - y1) > x:
+                inside = not inside
+        hits += inside
+    # On the flat map the point opposite the area is the whole outer rim. If the outline
+    # contains that point (possible for areas near the poles), inside and outside swap.
+    opp = tuple(-c for c in fr[0])
+    if any(_dot(v, opp) > 0.866 for vs in vrings for v in vs) and _inside_on_sphere(opp, vrings):
+        hits = len(pts) - hits
+    return hits / len(pts)
+
+
 # -------------------------------------------------------------- search
 
 def parse_time(text):
@@ -86,10 +310,10 @@ def month_chunks(start, end):
         t = min(nxt, end)
 
 
-def search(dataset_id, lon, lat, half_box, start, end, label):
-    """All granules of a dataset whose footprint touches the small box."""
-    bbox = "%.3f,%.3f,%.3f,%.3f" % (lon - half_box, lat - half_box,
-                                    lon + half_box, lat + half_box)   # W,S,E,N
+def search(dataset_id, box, start, end, label):
+    """All granules of a dataset whose footprint touches the box (W, E, S, N)."""
+    W, E, S, N = box
+    bbox = "%.3f,%.3f,%.3f,%.3f" % (W, S, E, N)
     feats = []
     for t0, t1 in month_chunks(start, end):
         index = 1
@@ -121,8 +345,9 @@ def overpass_time(begin, end, direction, lat, incl):
     return begin + (end - begin) * frac
 
 
-def to_passes(feats, sensor, lat):
-    """Catalogue records -> one pass per (direction, start minute)."""
+def to_passes(feats, sensor, lat, grid=None):
+    """Catalogue records -> one pass per (direction, start minute).
+    grid (from make_grid): also the part of the area inside the outline ("cover")."""
     best = {}
     skipped = 0
     for f in feats:
@@ -150,6 +375,7 @@ def to_passes(feats, sensor, lat):
             "full": full,
             "quality": str(gpp.get("totalQualityCode") or ""),
             "url": str((p.get("product") or {}).get("fileName") or ""),
+            "cover": outline_cover(f, grid) if grid else None,
         }
         key = (direction, begin.strftime("%Y%m%d%H%M"))
         if key not in best or gid > best[key]["id"]:      # keep the latest version
@@ -177,6 +403,54 @@ def pair_up(p2, p3):
     return sorted(pairs, key=lambda x: x[0]["t"])
 
 
+def find_pairs(area, start, end, level="L1B", min_cover=0.0, amsr3_id=None):
+    """Search both sensors over the area and pair the passes. A pass is left out if
+    less than min_cover % of the area is inside its outline (a pass without an
+    outline in the catalogue is kept). Stops (SystemExit) if the catalogue fails."""
+    ids = {"AMSR2": AMSR2_ID[level], "AMSR3": amsr3_id or AMSR3_ID[level]}
+    print(f"Datasets: AMSR2 {ids['AMSR2']}, AMSR3 {ids['AMSR3']}  ({level})")
+    print(f"Area: {area.text()}   Period: {start:%Y-%m-%d} .. {end - timedelta(days=1):%Y-%m-%d}"
+          + (f"   at least {min_cover:g} % of the area inside each pass" if min_cover > 0 else ""),
+          flush=True)
+    grid = make_grid(area)
+    passes = {}
+    for sensor in ("AMSR2", "AMSR3"):
+        feats = search(ids[sensor], area.bbox, start, end, sensor)
+        ps = to_passes(feats, sensor, area.centre[1], grid)
+        known = sum(p["cover"] is not None for p in ps)
+        passes[sensor] = [p for p in ps if p["cover"] is None or p["cover"] * 100 >= min_cover]
+        print(f"  {sensor}: {len(ps)} overpasses, outline in the catalogue for {known}"
+              + (f"; {len(ps) - len(passes[sensor])} left out (less than {min_cover:g} % of "
+                 f"the area inside), {len(passes[sensor])} kept" if min_cover > 0 else ""),
+              flush=True)
+    return pair_up(passes["AMSR2"], passes["AMSR3"])
+
+
+def write_pairs(out, pairs, area, min_gap=0.0, max_gap=10.0):
+    """Write all pairs to a new CSV (out, or out with _2, _3 ...). Returns (name, close pairs)."""
+    fmt = "%Y-%m-%d %H:%M"
+    pct = lambda p: "" if p["cover"] is None else f"{p['cover'] * 100:.0f}"
+    out = free_name(out)                     # never overwrite an earlier result
+    close = []
+    with open(out, "x", newline="", encoding="utf-8-sig") as fh:
+        w = csv.writer(fh)
+        w.writerow(["date_utc", "pass", "amsr2_utc", "amsr3_utc", "gap_min_amsr3_minus_amsr2",
+                    "close", "note", "amsr2_quality", "amsr3_quality",
+                    "amsr2_granule", "amsr3_granule", "amsr2_file", "amsr3_file",
+                    "amsr2_cover_pct", "amsr3_cover_pct", "area"])
+        for a, b, gap in pairs:
+            note = "" if (a["full"] and b["full"]) else "partial scene: time estimate unreliable"
+            is_close = min_gap <= abs(gap) <= max_gap
+            if is_close:
+                close.append((a, b, gap, note))
+            w.writerow([a["t"].strftime("%Y-%m-%d"),
+                        "day (asc)" if a["dir"] == "A" else "night (desc)",
+                        a["t"].strftime(fmt), b["t"].strftime(fmt), f"{gap:+.1f}",
+                        "yes" if is_close else "no", note, a["quality"], b["quality"],
+                        a["id"], b["id"], a["url"], b["url"], pct(a), pct(b), area.text()])
+    return out, close
+
+
 # --------------------------------------------------------------- main
 
 def free_name(path):
@@ -189,67 +463,68 @@ def free_name(path):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="AMSR2/AMSR3 near-simultaneous overpasses of a point")
-    ap.add_argument("--lat", type=float, required=True, help="latitude, deg N")
-    ap.add_argument("--lon", type=float, required=True, help="longitude, deg E")
+    ap = argparse.ArgumentParser(description="AMSR2/AMSR3 near-simultaneous overpasses of an area")
+    ap.add_argument("--lat", type=float, help="point: latitude, deg N")
+    ap.add_argument("--lon", type=float, help="point: longitude, deg E")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--box", nargs=4, type=float, metavar=("W", "E", "S", "N"),
+                   help="area box, degrees (instead of --lat --lon)")
+    g.add_argument("--circle", nargs=3, type=float, metavar=("LON", "LAT", "KM"),
+                   help="area circle: centre (degrees) and radius (km) (instead of --lat --lon)")
+    ap.add_argument("--min-cover", type=float, default=0.0,
+                    help="smallest part of the area inside the outline of a pass, %% (0-100, default 0)")
     ap.add_argument("--start", default="2025-08-11", help="first day, UTC (default 2025-08-11)")
     ap.add_argument("--end", default=None, help="last day, UTC (default today)")
     ap.add_argument("--min-gap", type=float, default=0.0, help="smallest wanted time gap, minutes (default 0)")
     ap.add_argument("--max-gap", type=float, default=10.0, help="largest wanted time gap, minutes (default 10)")
     ap.add_argument("--level", choices=["L1B", "L1R"], default="L1B")
-    ap.add_argument("--half-box", type=float, default=0.1, help="half size of the search box, deg (default 0.1)")
+    ap.add_argument("--half-box", type=float, default=0.1, help="point: half size of the search box, deg (default 0.1)")
     ap.add_argument("--amsr3-id", default=None, help="G-Portal dataset ID of AMSR3 (default: 31001001 / 31001002)")
     ap.add_argument("--out", default="amsr2_amsr3_pairs.csv")
     ap.add_argument("--probe", action="store_true", help="print raw catalogue records for 2 days and stop")
     args = ap.parse_args()
+
+    point = args.lat is not None or args.lon is not None
+    if (args.box or args.circle) and point:
+        ap.error("give either --lat --lon, or --box, or --circle")
+    if not (args.box or args.circle) and (args.lat is None or args.lon is None):
+        ap.error("give --lat and --lon, or --box, or --circle")
+    if not 0 <= args.min_cover <= 100:
+        ap.error("--min-cover must be 0-100")
+    try:
+        if args.circle:
+            area = Area(circle=args.circle)
+        elif args.box:
+            area = Area(box=args.box)
+        else:
+            h = args.half_box
+            area = Area(box=(args.lon - h, args.lon + h, args.lat - h, args.lat + h))
+    except ValueError as e:
+        ap.error(str(e))
 
     day = lambda s: datetime.strptime(s, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     start = day(args.start)
     end = (day(args.end) if args.end else
            datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)) + timedelta(days=1)
 
-    amsr3_id = args.amsr3_id or AMSR3_ID[args.level]
-    ids = {"AMSR2": AMSR2_ID[args.level], "AMSR3": amsr3_id}
-    print(f"Datasets: AMSR2 {ids['AMSR2']}, AMSR3 {ids['AMSR3']}  ({args.level})")
-    print(f"Point: {args.lat} N, {args.lon} E   Period: {start:%Y-%m-%d} .. {end - timedelta(days=1):%Y-%m-%d}")
-
     if args.probe:
+        ids = {"AMSR2": AMSR2_ID[args.level], "AMSR3": args.amsr3_id or AMSR3_ID[args.level]}
         for sensor in ("AMSR2", "AMSR3"):
-            feats = search(ids[sensor], args.lon, args.lat, args.half_box,
-                           start, start + timedelta(days=2), sensor)
+            feats = search(ids[sensor], area.bbox, start, start + timedelta(days=2), sensor)
             print(f"\n=== {sensor}: {len(feats)} granules in 2 days ===")
             for f in feats:
                 p = f.get("properties") or {}
                 print("  ", p.get("identifier"), p.get("beginPosition"), p.get("endPosition"))
             if feats:
                 print(json.dumps(feats[0], indent=1, ensure_ascii=False)[:6000])
+                rings = outline_rings(feats[0])
+                print(f"\nOutline of the first record: "
+                      + (f"{len(rings)} ring(s), {sum(len(r) for r in rings)} points"
+                         if rings else "none usable"))
         return
 
-    passes = {}
-    for sensor in ("AMSR2", "AMSR3"):
-        feats = search(ids[sensor], args.lon, args.lat, args.half_box, start, end, sensor)
-        passes[sensor] = to_passes(feats, sensor, args.lat)
-        print(f"  {sensor}: {len(passes[sensor])} overpasses")
-
-    pairs = pair_up(passes["AMSR2"], passes["AMSR3"])
-    fmt = "%Y-%m-%d %H:%M"
-    out = free_name(args.out)                # never overwrite an earlier result
-    with open(out, "x", newline="", encoding="utf-8-sig") as fh:
-        w = csv.writer(fh)
-        w.writerow(["date_utc", "pass", "amsr2_utc", "amsr3_utc", "gap_min_amsr3_minus_amsr2",
-                    "close", "note", "amsr2_quality", "amsr3_quality",
-                    "amsr2_granule", "amsr3_granule", "amsr2_file", "amsr3_file"])
-        close = []
-        for a, b, gap in pairs:
-            note = "" if (a["full"] and b["full"]) else "partial scene: time estimate unreliable"
-            is_close = args.min_gap <= abs(gap) <= args.max_gap
-            if is_close:
-                close.append((a, b, gap, note))
-            w.writerow([a["t"].strftime("%Y-%m-%d"),
-                        "day (asc)" if a["dir"] == "A" else "night (desc)",
-                        a["t"].strftime(fmt), b["t"].strftime(fmt), f"{gap:+.1f}",
-                        "yes" if is_close else "no", note, a["quality"], b["quality"],
-                        a["id"], b["id"], a["url"], b["url"]])
+    pairs = find_pairs(area, start, end, args.level, args.min_cover, args.amsr3_id)
+    out, close = write_pairs(paths.new(args.out, "pairs"), pairs, area, args.min_gap, args.max_gap)
 
     print(f"\n{len(pairs)} same-direction pairs, {len(close)} with a gap of {args.min_gap:g}-{args.max_gap:g} min:")
     for a, b, gap, note in close:

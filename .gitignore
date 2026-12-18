@@ -3,6 +3,8 @@
 *.he5
 *.nc
 *.nc4
+*.hdf
+*.part
 
 # Results and caches: recreated by the scripts, and not for publication
 *.csv
@@ -32,3 +34,8 @@ _netrc
 .netrc
 .env
 icesat2_cache.json.tmp
+
+# Data, results and one-off tools: kept in subfolders, not published
+data/
+results/
+tools/

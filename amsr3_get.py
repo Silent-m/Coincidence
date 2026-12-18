@@ -1,0 +1,858 @@
+"""Download only the area and the chosen channels of AMSR3 L1B passes from G-Portal.
+
+For every pass in the period whose swath covers enough of the area, only the
+needed pieces of the file are read on the JAXA SFTP server. The result is a
+small .nc file (all chosen channels) and one .txt file per frequency. The whole
+file is never downloaded, and no file is ever overwritten.
+
+The connection is made by Windows' own ssh.exe, as for the working `sftp`
+command. The server key must already be in known_hosts. Only ssh reads the key file.
+
+Examples (from the project folder):
+  python amsr3_get.py --start 2025-09-18 --search-only          (list the passes, no login)
+  python amsr3_get.py --user NAME --key PATH --start 2025-09-18
+  python amsr3_get.py --user NAME --key PATH --start 2025-09-01 --end 2025-09-30 ^
+         --box 52.3 55.2 40.2 42.7 --channels 6.925 10.25 89.0A --min-cover 90
+  python amsr3_get.py --user NAME --key PATH --start 2025-09-18 --circle 53.6 41.3 60
+
+Safety: the server key must be the recorded one (checked in known_hosts before connecting,
+and only an ED25519 key is accepted); only the given key is offered; ssh never waits for
+typed input; the file name from the catalogue is checked before use; a pass stops if it
+needs more than --max-mb; results are written under a .part name first.
+Errors: each problem is reported as a plain reason (texts in locales.py) plus the technical
+details; only problems that may pass by themselves (no answer, connection cut) are retried.
+
+Area: --box W E S N (degrees) or --circle LON LAT RADIUS_KM; default the Kara-Bogaz-Gol box.
+--min-cover: smallest part of the area (%) that must have valid pixels of every chosen channel.
+Output: folder data/amsr3_subsets (made if missing): amsr3_<YYYYMMDD_HHMM>_<A|D>.nc and
+amsr3_<YYYYMMDD_HHMM>_<A|D>_<frequency>.txt (time = scan nearest the area centre);
+_2, _3 ... are added if a name exists.
+"""
+import argparse
+import io
+import math
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import threading
+import time
+from collections import deque
+from datetime import datetime, timedelta, timezone
+
+import h5py
+import numpy as np
+
+import coincidence
+import paths
+from amsr3_map import cols_for, coords, need, rfi_mask, scaled, scan_time
+from locales import _T
+
+# Instruments that can be downloaded (first version: AMSR3 only).
+# channels: name shown to the user -> channel code in the file
+INSTRUMENTS = {
+    "AMSR3": {
+        "label": "AMSR3 (GOSAT-GW) L1B",
+        "dataset": "31001001",                                   # G-Portal catalogue ID
+        "folder": "/product/Standard/GGW/GGW.AMSR3/L1.L1B/01A/",  # SFTP folder (+ YYYY/MM/)
+        "channels": {"6.925": "06", "7.3": "07", "10.25": "10u", "10.65": "10",
+                     "18.7": "18", "23.8": "23", "36.42": "36", "89.0A": "89A", "89.0B": "89B"},
+        "default": ["23.8", "36.42"],
+    },
+}
+OUT_DIR = paths.folder("amsr3_subsets")
+HOST = "sftp.gportal.jaxa.jp"
+HOST_KEY = "SHA256:R4U9CMPo2RaB0ODvAxxUoyzVB7Fc0O3cPJIUclSp+rw"   # ED25519, recorded 14 Dec 2026
+MAX_PASS_MB = 30    # a pass normally needs 1-3 MB; the whole file is ~100 MB
+USER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
+KBG_BOX = [52.3, 55.2, 40.2, 42.7]
+MARGIN = 0.3        # degrees read around the area (pixels near the edge also count)
+KM = 111.32         # km per degree of latitude
+
+
+# ---------------------------------------------------------------- errors
+
+class GetError(Exception):
+    """A problem with a known reason. kind: reason code (plain text in locales.py,
+    "get_why"); detail: technical text for the "details" part."""
+
+    def __init__(self, kind, detail=""):
+        super().__init__(f"{kind}: {detail}")
+        self.kind, self.detail = kind, detail
+
+
+RETRY = {"no_connect", "server_cut", "timeout"}   # may pass by themselves: try again later
+
+# ssh's own messages -> reason (first match wins)
+SSH_SIGNS = [
+    (r"REMOTE HOST IDENTIFICATION HAS CHANGED|Host key for \S+ has changed|"
+     r"no matching host key type", "host_changed"),
+    (r"Host key verification failed|No \S+ host key is known", "host_unknown"),
+    (r"UNPROTECTED PRIVATE KEY FILE|bad permissions", "key_open"),
+    (r"not accessible|No such file", "no_key"),
+    (r"invalid format|passphrase|error in libcrypto", "key_bad"),
+    (r"Permission denied", "key_refused"),
+    (r"Could not resolve hostname|Name or service not known|No such host is known", "no_dns"),
+    (r"timed out|Connection refused|Connection reset|banner exchange|Connection closed|"
+     r"Network is unreachable|kex_exchange_identification", "no_connect"),
+]
+
+
+def ssh_reason(lines):
+    text = "\n".join(lines)
+    for pattern, kind in SSH_SIGNS:
+        if re.search(pattern, text, re.IGNORECASE):
+            return kind
+    return None
+
+
+def why(kind, lang="en"):
+    """Plain explanation of a reason code (same text as in the interface)."""
+    return _T[lang]["get_why"](kind)
+
+
+# ------------------------------------------------------------------ area
+
+class Area(coincidence.Area):
+    """Box (W, E, S, N in degrees) or circle (centre lon, lat in degrees, radius in km);
+    defined in coincidence.py. inside() also takes numpy arrays."""
+
+    def inside(self, lon, lat):
+        if self.circle is None:
+            W, E, S, N = self.bbox
+            return (lon >= W) & (lon <= E) & (lat >= S) & (lat <= N)
+        lon0, lat0, r = self.circle
+        p1, p2 = np.radians(lat0), np.radians(lat)
+        a = (np.sin((p2 - p1) / 2) ** 2
+             + np.cos(p1) * np.cos(p2) * np.sin(np.radians(lon - lon0) / 2) ** 2)
+        return 2 * 6371.0 * np.arcsin(np.sqrt(np.clip(a, 0, 1))) <= r
+
+
+def km_xy(lon, lat, centre):
+    """Positions in km from the area centre (flat approximation)."""
+    lon0, lat0 = centre
+    return (lon - lon0) * KM * math.cos(math.radians(lat0)), (lat - lat0) * KM
+
+
+def coverage(area, lon, lat, valid):
+    """Part of the area (0..1) that has a valid pixel nearby. A grid of points is laid
+    over the area; a point counts if a valid pixel is closer than 0.6 x the pixel
+    diagonal (the pixel spacing is measured on the data)."""
+    x, y = km_xy(lon, lat, area.centre)
+    a = np.nanmedian(np.hypot(np.diff(x, axis=1), np.diff(y, axis=1)))   # along the scan
+    b = np.nanmedian(np.hypot(np.diff(x, axis=0), np.diff(y, axis=0)))   # scan to scan
+    ok = valid & np.isfinite(x) & np.isfinite(y)
+    if not ok.any() or not (np.isfinite(a) and np.isfinite(b)):
+        return 0.0
+    limit = 0.6 * math.hypot(a, b)
+    W, E, S, N = area.bbox
+    x0, y0 = km_xy(W, S, area.centre)
+    x1, y1 = km_xy(E, N, area.centre)
+    step = max(2.0, math.sqrt((x1 - x0) * (y1 - y0) / 4000))   # at most ~4000 points
+    gx, gy = np.meshgrid(np.arange(x0 + step / 2, x1, step), np.arange(y0 + step / 2, y1, step))
+    glon = area.centre[0] + gx / (KM * math.cos(math.radians(area.centre[1])))
+    glat = area.centre[1] + gy / KM
+    keep = area.inside(glon, glat)
+    gx, gy = gx[keep].astype(np.float32), gy[keep].astype(np.float32)
+    if gx.size == 0:
+        return 0.0
+    px, py = x[ok].astype(np.float32), y[ok].astype(np.float32)
+    near = (px > x0 - limit) & (px < x1 + limit) & (py > y0 - limit) & (py < y1 + limit)
+    px, py = px[near], py[near]
+    if px.size == 0:
+        return 0.0
+    hit = np.zeros(gx.size, bool)
+    for i in range(0, gx.size, 256):
+        d2 = (gx[i:i + 256, None] - px) ** 2 + (gy[i:i + 256, None] - py) ** 2
+        hit[i:i + 256] = d2.min(axis=1) <= limit ** 2
+    return float(hit.mean())
+
+
+# ------------------------------------------------------------- catalogue
+
+def find_passes(inst, area, start, end):
+    """Passes (one per granule) whose footprint touches the area, with the
+    estimated time over the area inside [start, end)."""
+    W, E, S, N = area.bbox
+    bbox = "%.3f,%.3f,%.3f,%.3f" % (W, S, E, N)
+    feats = []
+    for t0, t1 in coincidence.month_chunks(start, end):
+        index = 1
+        while True:
+            try:
+                page = coincidence.get_json("/csw", {
+                    "service": "CSW", "version": "3.0.0", "request": "GetRecords",
+                    "outputFormat": "application/json", "datasetId": inst["dataset"],
+                    "bbox": bbox, "startTime": t0.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "endTime": t1.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "count": 100, "startIndex": index})
+            except SystemExit as e:              # get_json stops after its tries
+                raise GetError("catalogue", str(e)) from None
+            if not isinstance(page, dict):
+                raise GetError("catalogue", f"unexpected reply: {str(page)[:200]}")
+            got = page.get("features") or []
+            feats.extend(got)
+            matched = int((page.get("properties") or {}).get("numberOfRecordsMatched") or 0)
+            index += len(got)
+            if not got or index > matched:
+                break
+    passes = [p for p in coincidence.to_passes(feats, "AMSR3", area.centre[1])
+              if start <= p["t"] < end]
+    print(f"{len(passes)} passes over the area ({area.text()}), "
+          f"{start:%Y-%m-%d} .. {end - timedelta(days=1):%Y-%m-%d}; "
+          f"catalogue traffic {coincidence.RECEIVED / 1e6:.2f} MB")
+    for p in passes:
+        print(f"  {p['t']:%Y-%m-%d %H:%M}  {'day  ' if p['dir'] == 'A' else 'night'}  {p['id']}")
+    return passes
+
+
+def remote_path(inst, p):
+    """SFTP path built from the granule name only (the catalogue text is not trusted)."""
+    name = os.path.basename(str(p["url"]).split(":", 1)[-1]) or str(p["id"])
+    if not name.endswith(".nc"):
+        name += ".nc"
+    m = re.fullmatch(r"GGWAM3_(\d{4})(\d\d)\d{6}[AD]\d{3}_[A-Za-z0-9]+\.nc", name)
+    if not m:
+        raise GetError("bad_name", f"unexpected granule name: {name[:200]!r}")
+    return f"{inst['folder']}{m.group(1)}/{m.group(2)}/{name}"
+
+
+# ------------------------------------------------------------------ SFTP
+# Minimal read-only SFTP client on top of `ssh -s ... sftp` (as in sftp_partial_probe.py).
+
+REQ = 32768          # bytes per read request (the size the sftp program uses)
+TIMEOUT = 60         # seconds without a reply before giving up
+MAX_MSG = 1 << 20    # largest server message accepted (real ones are <= ~32 KiB)
+INIT, VERSION, OPEN, CLOSE, READ, STAT = 1, 2, 3, 4, 5, 17
+STATUS, HANDLE, DATA, ATTRS = 101, 102, 103, 105
+EOF = 1
+
+
+def sstr(b):
+    return struct.pack(">I", len(b)) + b
+
+
+class Sftp:
+    def __init__(self, cmd, debug=False):
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, bufsize=0)
+        self.said = deque(maxlen=40)    # ssh's own messages, kept to explain a failure
+        self.timed_out = False
+        threading.Thread(target=self._stderr, args=(debug,), daemon=True).start()
+        self.rid = 0
+        self.nbytes = 0      # file bytes received
+        self.nreads = 0      # pieces asked for (each costs about one round trip)
+
+    def hello(self):
+        """First SFTP message; the answer means the login is complete."""
+        try:
+            self._send(struct.pack(">BI", INIT, 3))
+            typ, _ = self._recv()
+            if typ != VERSION:
+                raise ConnectionError("unexpected first reply from the server")
+        except Exception:
+            self.p.kill()
+            raise
+
+    def _stderr(self, debug):
+        for raw in self.p.stderr:
+            line = raw.decode("utf-8", "replace").rstrip()
+            self.said.append(line)
+            if debug:
+                print("  ssh:", line, flush=True)
+
+    def _kill(self):
+        self.timed_out = True
+        self.p.kill()
+
+    def alive(self):
+        return self.p.poll() is None
+
+    def _send(self, payload):
+        self.p.stdin.write(struct.pack(">I", len(payload)) + payload)
+        self.p.stdin.flush()
+
+    def _exact(self, n):
+        buf = bytearray()
+        while len(buf) < n:
+            part = self.p.stdout.read(n - len(buf))
+            if not part:
+                if self.timed_out:
+                    raise ConnectionError("no reply from the server in %d s" % TIMEOUT)
+                raise ConnectionError("connection closed")
+            buf += part
+        return bytes(buf)
+
+    def _recv(self):
+        timer = threading.Timer(TIMEOUT, self._kill)
+        timer.start()
+        try:
+            n, = struct.unpack(">I", self._exact(4))
+            if not 5 <= n <= MAX_MSG:                 # nonsense length: stop, do not allocate
+                self.p.kill()
+                raise ConnectionError(f"bad message from the server (length {n})")
+            data = self._exact(n)
+        finally:
+            timer.cancel()
+        return data[0], data[1:]
+
+    def _ask(self, typ, body):
+        self.rid += 1
+        self._send(struct.pack(">BI", typ, self.rid) + body)
+        return self.rid
+
+    @staticmethod
+    def _status(body):
+        code, n = struct.unpack(">II", body[4:12])
+        return code, body[12:12 + n].decode("utf-8", "replace")
+
+    def size(self, path):
+        self._ask(STAT, sstr(path.encode()))
+        typ, body = self._recv()
+        if typ != ATTRS:
+            raise FileNotFoundError("stat failed: %s" % self._status(body)[1])
+        flags, = struct.unpack(">I", body[4:8])
+        return struct.unpack(">Q", body[8:16])[0] if flags & 1 else None
+
+    def open(self, path):
+        self._ask(OPEN, sstr(path.encode()) + struct.pack(">II", 1, 0))   # read only
+        typ, body = self._recv()
+        if typ != HANDLE:
+            raise FileNotFoundError("open failed: %s" % self._status(body)[1])
+        n, = struct.unpack(">I", body[4:8])
+        return body[8:8 + n]
+
+    def close(self, handle):
+        self._ask(CLOSE, sstr(handle))
+        self._recv()
+
+    def read(self, handle, offset, size, together=16):
+        """Bytes [offset, offset + size); up to `together` requests in flight."""
+        self.nreads += 1
+        out = bytearray(size)
+        todo = [(o, min(REQ, offset + size - o)) for o in range(offset, offset + size, REQ)]
+        waiting = {}
+        end = offset + size
+        while todo or waiting:
+            while todo and len(waiting) < together:
+                o, n = todo.pop(0)
+                waiting[self._ask(READ, sstr(handle) + struct.pack(">QI", o, n))] = (o, n)
+            typ, body = self._recv()
+            rid, = struct.unpack(">I", body[:4])
+            if rid not in waiting:
+                raise ConnectionError(f"reply to a request that was not sent ({rid})")
+            o, n = waiting.pop(rid)
+            if typ == DATA:
+                got, = struct.unpack(">I", body[4:8])
+                if got > n or len(body) < 8 + got:
+                    raise ConnectionError("server sent more (or less) than asked for")
+                out[o - offset:o - offset + got] = body[8:8 + got]
+                self.nbytes += got
+                if 0 < got < n:                      # short reply: ask for the rest
+                    todo.insert(0, (o + got, n - got))
+            elif typ == STATUS and self._status(body)[0] == EOF:
+                end = min(end, o)
+            else:
+                raise OSError("read failed: %s" % self._status(body)[1])
+        return bytes(out[:end - offset])
+
+    def quit(self):
+        try:
+            self.p.stdin.close()
+            self.p.wait(timeout=10)
+        except Exception:
+            self.p.kill()
+
+
+def check_inputs(user, key):
+    """User name and key file, before anything is sent. The key file is not opened here:
+    only ssh reads it."""
+    if not shutil.which("ssh"):
+        raise GetError("no_ssh", "ssh not found on PATH")
+    if not USER_RE.fullmatch(user or ""):
+        raise GetError("bad_user", f"user name {str(user)[:70]!r}")
+    if not key or not os.path.isfile(key):
+        raise GetError("no_key", f"no file {str(key)[:300]!r}")
+    if key.lower().endswith(".ppk"):
+        raise GetError("ppk_key", key)
+    here = os.path.dirname(os.path.abspath(__file__))
+    if os.path.commonpath([here, os.path.abspath(key)]) == here:
+        print("WARNING: the key file is inside the project folder; keep it outside, "
+              "so it can never reach GitHub.", flush=True)
+
+
+def check_host_key(host, port, expected):
+    """The server key in known_hosts must be the recorded one (ssh then refuses any other)."""
+    keygen = shutil.which("ssh-keygen")
+    if not keygen:
+        print("note: ssh-keygen not found - the server key is checked by ssh only", flush=True)
+        return
+    name = host if port == 22 else f"[{host}]:{port}"
+    try:
+        r = subprocess.run([keygen, "-F", name, "-l"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"note: known_hosts not checked ({e})", flush=True)
+        return
+    found = re.findall(r"SHA256:[A-Za-z0-9+/=]+", r.stdout)
+    if not found:
+        raise GetError("host_unknown", f"no entry for {name} in known_hosts")
+    if expected not in found:
+        raise GetError("host_changed", f"known_hosts: {', '.join(found)}; recorded: {expected}")
+
+
+def ssh_command(user, key, host=HOST, port=22, debug=False):
+    # StrictHostKeyChecking + ED25519 only: the server key must be the one in known_hosts
+    # (checked against the recorded one first). IdentitiesOnly: only this key is offered.
+    # BatchMode: ssh never waits for typed input.
+    return [shutil.which("ssh")] + (["-v"] if debug else []) + [
+        "-i", key, "-p", str(port), "-oBatchMode=yes", "-oIdentitiesOnly=yes",
+        "-oStrictHostKeyChecking=yes", "-oHostKeyAlgorithms=ssh-ed25519",
+        "-oForwardX11=no", "-oForwardAgent=no", "-oClearAllForwardings=yes",
+        "-oPermitLocalCommand=no", "-oServerAliveInterval=15",
+        "-l", user, "-s", "--", host, "sftp"]
+
+
+def connect(cmd, tries, wait, debug=False):
+    """Log in. JAXA sometimes drops the first greeting: such failures are tried again
+    after `wait` s; others (key refused, unknown server key ...) stop at once."""
+    for k in range(1, tries + 1):
+        t0 = time.time()
+        print(f"Connecting, try {k} of {tries} at {time.strftime('%H:%M:%S')}", flush=True)
+        try:
+            s = Sftp(cmd, debug)
+        except OSError as e:                             # ssh could not be started
+            raise GetError("no_ssh", f"{type(e).__name__}: {e}") from None
+        try:
+            s.hello()
+            print(f"  login OK ({time.time() - t0:.1f} s)", flush=True)
+            return s
+        except Exception as e:
+            time.sleep(0.3)                              # let ssh's last words arrive
+            said = list(s.said)
+            kind = ssh_reason(said) or ("timeout" if "no reply" in str(e) else "server_cut")
+            detail = "\n".join([f"{type(e).__name__}: {e}"] + said[-8:])
+            print(f"  failed after {time.time() - t0:.1f} s: {why(kind)}", flush=True)
+            if kind not in RETRY or k == tries:
+                raise GetError(kind, detail) from None
+            print(f"  waiting {wait} s", flush=True)
+            time.sleep(wait)
+
+
+class RemoteFile(io.RawIOBase):
+    """Read-only file on the SFTP server for h5py; read in 4 KiB blocks (little extra
+    traffic), each kept once read."""
+    BLOCK = 4096
+
+    def __init__(self, sftp, handle, size, max_bytes):
+        self.s, self.h, self.size, self.pos, self.cache = sftp, handle, size, 0, {}
+        self.max_bytes, self.got, self.error = max_bytes, 0, None
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, off, whence=0):
+        self.pos = {0: off, 1: self.pos + off, 2: self.size + off}[whence]
+        return self.pos
+
+    def readinto(self, b):
+        n = min(len(b), max(0, self.size - self.pos))
+        if n == 0:
+            return 0
+        B = self.BLOCK
+        first, last = self.pos // B, (self.pos + n - 1) // B
+        missing = [k for k in range(first, last + 1) if k not in self.cache]
+        i = 0
+        while i < len(missing):                       # neighbouring blocks in one go
+            j = i
+            while j + 1 < len(missing) and missing[j + 1] == missing[j] + 1:
+                j += 1
+            off = missing[i] * B
+            ln = min((missing[j] + 1) * B, self.size) - off
+            if self.got + ln > self.max_bytes:
+                self.error = GetError("too_much", f"more than {self.max_bytes / 1e6:g} MB")
+                raise self.error
+            try:
+                data = self.s.read(self.h, off, ln)
+            except Exception as e:
+                self.error = e
+                raise
+            self.got += ln
+            for k in range(missing[i], missing[j] + 1):
+                self.cache[k] = data[(k - missing[i]) * B:(k - missing[i] + 1) * B]
+            i = j + 1
+        buf = b"".join(self.cache[k] for k in range(first, last + 1))
+        start = self.pos - first * B
+        b[:n] = buf[start:start + n]
+        self.pos += n
+        return n
+
+
+# --------------------------------------------------------- one pass
+
+def orbit_angle(lat):
+    """Angle along the orbit (deg) at a nadir latitude; it changes evenly from scan to scan."""
+    s = math.sin(math.radians(lat)) / math.sin(math.radians(coincidence.INCLINATION["AMSR3"]))
+    return math.degrees(math.asin(max(-1.0, min(1.0, s))))
+
+
+def find_block(f, area):
+    """Scans and pixels around the area (MARGIN added), with few reads: the scan whose
+    nadir is at the area's latitude is found in a few steps (the orbit angle changes
+    evenly from scan to scan), then only scans near it are read.
+    Returns (rows, cols, lat23, lon23) or None if no pixel is near the area."""
+    lat_v, lon_v = need(f, "Latitude_P23"), need(f, "Longitude_P23")
+    n, w = lat_v.shape
+    W, E, S, N = area.bbox
+    lat0 = area.centre[1]
+
+    def near(lat, lon):
+        return ((lat >= S - MARGIN) & (lat <= N + MARGIN)
+                & (lon >= W - MARGIN) & (lon <= E + MARGIN))
+
+    def nadir(k):
+        v = float(lat_v[k, w // 2])
+        return orbit_angle(v) if abs(v) <= 90 else math.nan
+
+    g0 = orbit_angle(lat0)
+    lo, hi = 0, n - 1
+    a, b = nadir(lo), nadir(hi)
+    r0, r1 = 0, n                         # fallback: all scans
+    if np.isfinite(a) and np.isfinite(b) and a != b and (a - g0) * (b - g0) <= 0:
+        for _ in range(8):
+            k = lo + round((g0 - a) / (b - a) * (hi - lo)) if b != a else lo
+            k = min(max(k, lo + 1), hi - 1)
+            if hi - lo <= 1:
+                break
+            v = nadir(k)
+            if not np.isfinite(v):
+                break
+            if abs(v - g0) < 0.05:
+                lo = k
+                break
+            if (a - g0) * (v - g0) <= 0:
+                hi, b = k, v
+            else:
+                lo, a = k, v
+        half = 60 + int((N - S) / 2 * KM / 10)     # ~10 km per scan
+        r0, r1 = max(0, lo - half), min(n, lo + half + 1)
+    else:
+        print("  area latitude outside the pass: reading all positions")
+    while True:
+        lat = lat_v[r0:r1].astype(float)
+        lon = lon_v[r0:r1].astype(float)
+        bad = (np.abs(lat) > 90) | (np.abs(lon) > 360)
+        lat[bad], lon[bad] = np.nan, np.nan
+        ok = near(lat, lon)
+        if not ok.any():
+            return None
+        rows = np.where(ok.any(axis=1))[0]
+        if (rows[0] == 0 and r0 > 0) or (rows[-1] == r1 - r0 - 1 and r1 < n):
+            r0, r1 = max(0, r0 - 300), min(n, r1 + 300)        # area reaches the window edge
+            continue
+        cols = np.where(ok.any(axis=0))[0]
+        rs, cs = slice(r0 + rows[0], r0 + rows[-1] + 1), slice(cols[0], cols[-1] + 1)
+        return rs, cs, lat[rows[0]:rows[-1] + 1, cs], lon[rows[0]:rows[-1] + 1, cs]
+
+
+def free_stem(stem, endings):
+    """stem, or stem_2, stem_3 ... so that no output file of the pass exists yet
+    (finished or unfinished)."""
+    n, out = 1, stem
+    while any(os.path.exists(out + e) or os.path.exists(out + e + ".part") for e in endings):
+        n += 1
+        out = f"{stem}_{n}"
+    return out
+
+
+def read_pass(sftp, inst, p, area, chans, min_cover, max_mb):
+    """Read one pass over SFTP. Returns ("no_pixel" | "low_cover", text) or
+    ("ok", data needed by write_pass)."""
+    path = remote_path(inst, p)
+    try:
+        size = sftp.size(path)
+        handle = sftp.open(path)
+    except FileNotFoundError as e:
+        raise GetError("not_found", f"{path}: {e}") from None
+    rf = RemoteFile(sftp, handle, size or 0, max_mb * 1e6)
+    try:
+        with h5py.File(rf, "r") as f:
+            blk = find_block(f, area)
+            if blk is None:
+                return "no_pixel", "no pixel in the area"
+            rows, cols, lat23, lon23 = blk
+            geo = coverage(area, lon23, lat23, np.isfinite(lat23))
+            if geo * 100 < min_cover:
+                return "low_cover", f"the swath covers {geo:.0%} of the area"
+            d2 = km_xy(lon23, lat23, area.centre)
+            d2 = d2[0] ** 2 + d2[1] ** 2
+            when = scan_time(f, rows.start + int(np.unravel_index(np.nanargmin(d2), d2.shape)[0]))
+            times = [scan_time(f, r) for r in range(rows.start, rows.stop)]
+            data, cover = {}, {}
+            for name in chans:
+                ch = inst["channels"][name]
+                lat, lon = coords(f, ch, rows, cols)
+                tb = {}
+                for pol in ("V", "H"):
+                    t = scaled(need(f, f"Tb_Ch{ch}{pol}"), rows, cols_for(ch, cols))
+                    if t.shape != lat.shape:
+                        raise GetError("bad_file", f"Tb_Ch{ch}{pol} {t.shape} vs positions {lat.shape}")
+                    rfi = rfi_mask(f, ch, pol, rows, cols)
+                    if rfi is not None and rfi.any():
+                        t[rfi] = np.nan
+                        print(f"  {name} GHz {pol}: {int(rfi.sum())} pixels with radio interference left out")
+                    tb[pol] = t
+                data[name] = (ch, lat, lon, tb["V"], tb["H"])
+                cover[name] = coverage(area, lon, lat, np.isfinite(tb["V"]) & np.isfinite(tb["H"]))
+    except GetError:
+        raise
+    except SystemExit as e:                     # need(): a variable is missing
+        raise GetError("bad_file", str(e)) from None
+    except Exception as e:
+        if isinstance(rf.error, GetError):      # traffic limit, kept by RemoteFile
+            raise rf.error from None
+        if rf.error is not None or not sftp.alive():
+            raise                                # connection problem: run() decides
+        raise GetError("bad_file", f"{type(e).__name__}: {e}") from None
+    finally:
+        try:
+            if sftp.alive():
+                sftp.close(handle)
+        except Exception:
+            pass
+    print("  valid data cover: " + ", ".join(f"{k} GHz {v:.0%}" for k, v in cover.items()))
+    low = min(cover.values())
+    if low * 100 < min_cover:
+        return "low_cover", "valid data cover " + ", ".join(f"{k} GHz {v:.0%}" for k, v in cover.items())
+    return "ok", dict(src=os.path.basename(path), when=when, times=times, rows=rows, cols=cols,
+                      data=data, cover=cover, low=low)
+
+
+def write_pass(r, p, area, out_dir):
+    """Write the .nc and the .txt files of one pass. Each file is written under a
+    .part name and gets its real name only when complete; never overwrites."""
+    rows, cols, data, cover, times = r["rows"], r["cols"], r["data"], r["cover"], r["times"]
+    # keep only the scans and pixels with a pixel inside the area
+    keep_r, keep_c = np.zeros(rows.stop - rows.start, bool), np.zeros(cols.stop - cols.start, bool)
+    for ch, lat, lon, v, h in data.values():
+        ins = area.inside(lon, lat)
+        keep_r |= ins.any(axis=1)
+        c = ins.any(axis=0)
+        keep_c |= c.reshape(-1, 2).any(axis=1) if c.size == 2 * keep_c.size else c
+    rr, cc = np.where(keep_r)[0], np.where(keep_c)[0]
+    r_sl, c_sl = slice(rr[0], rr[-1] + 1), slice(cc[0], cc[-1] + 1)
+    scans = np.arange(rows.start, rows.stop)[r_sl]
+    pixels = np.arange(cols.start, cols.stop)[c_sl]
+    times = times[r_sl]
+
+    when = r["when"] or p["t"]
+    endings = [".nc"] + [f"_{k}.txt" for k in data]
+    stem = free_stem(os.path.join(out_dir, f"amsr3_{when:%Y%m%d_%H%M}_{p['dir']}"), endings)
+    parts = []
+    try:
+        part = stem + ".nc.part"
+        parts.append(part)
+        with h5py.File(part, "x") as g:              # "x": never overwrite
+            g.attrs["title"] = "AMSR3 L1B brightness temperatures over the area"
+            g.attrs["source_file"] = r["src"]
+            g.attrs["area"] = area.text()
+            g.attrs["coverage_percent"] = round(r["low"] * 100, 1)
+            g.attrs["created_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            dims = {"scan": scans, "pixel": pixels}
+            if any(d[1].shape[1] != keep_c.size for d in data.values()):
+                dims["pixel89"] = np.arange(2 * pixels[0], 2 * pixels[-1] + 2)
+            for dname, vals in dims.items():
+                g.create_dataset(dname, data=vals.astype("i4"))
+                g[dname].make_scale(dname)
+                g[dname].attrs["long_name"] = f"{dname} number in the source file"
+            secs = np.array([(t.replace(tzinfo=timezone.utc).timestamp() if t else np.nan)
+                             for t in times])
+            g.create_dataset("scan_time", data=secs)
+            g["scan_time"].attrs["units"] = "seconds since 1970-01-01 00:00:00 UTC"
+            g["scan_time"].dims[0].attach_scale(g["scan"])
+            for name, (ch, lat, lon, v, h) in data.items():
+                is89 = lat.shape[1] != keep_c.size
+                cs = slice(2 * c_sl.start, 2 * c_sl.stop) if is89 else c_sl
+                for vname, arr, units in ((f"Tb_Ch{ch}V", v, "K"), (f"Tb_Ch{ch}H", h, "K"),
+                                          (f"Latitude_P{ch}", lat, "degrees_north"),
+                                          (f"Longitude_P{ch}", lon, "degrees_east")):
+                    ds = g.create_dataset(vname, data=arr[r_sl, cs].astype("f4"),
+                                          compression="gzip", compression_opts=4)
+                    ds.attrs["units"] = units
+                    if vname.startswith("Tb"):
+                        ds.attrs["long_name"] = f"brightness temperature {name} GHz {vname[-1]}"
+                    ds.dims[0].attach_scale(g["scan"])
+                    ds.dims[1].attach_scale(g["pixel89" if is89 else "pixel"])
+
+        for name, (ch, lat, lon, v, h) in data.items():
+            is89 = lat.shape[1] != keep_c.size
+            cs = slice(2 * c_sl.start, 2 * c_sl.stop) if is89 else c_sl
+            pix = np.arange(2 * cols.start, 2 * cols.stop)[cs] if is89 else pixels
+            la, lo, vv, hh = lat[r_sl, cs], lon[r_sl, cs], v[r_sl, cs], h[r_sl, cs]
+            ins = area.inside(lo, la)
+            part = f"{stem}_{name}.txt.part"
+            parts.append(part)
+            with open(part, "x", encoding="utf-8", newline="\n") as fh:
+                fh.write(f"# AMSR3 L1B  {r['src']}\n")
+                fh.write(f"# {name} GHz; area: {area.text()}; covered {cover[name] * 100:.0f} %\n")
+                fh.write("# Tb in K, nan = missing or radio interference\n")
+                fh.write("scan pixel time_utc lat lon Tb_V Tb_H\n")
+                for i, j in zip(*np.where(ins)):
+                    t = times[i].strftime("%Y-%m-%dT%H:%M:%S") if times[i] else "nan"
+                    fh.write(f"{scans[i]:5d} {pix[j]:4d} {t} {la[i, j]:9.4f} {lo[i, j]:9.4f} "
+                             f"{vv[i, j]:7.2f} {hh[i, j]:7.2f}\n")
+        done = []
+        for part in parts:                            # all complete: give the real names
+            final = part[:-len(".part")]
+            if os.path.exists(final):
+                raise FileExistsError(final)
+            os.rename(part, final)
+            done.append(final)
+        return done
+    except Exception as e:
+        for part in parts:                            # only this run's unfinished files
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+        raise GetError("write", f"{type(e).__name__}: {e}") from None
+
+
+# -------------------------------------------------------------- run
+
+def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], out_dir=OUT_DIR,
+        tries=3, wait=120, debug=False, host=HOST, port=22, host_key=HOST_KEY,
+        max_mb=MAX_PASS_MB):
+    """Download the area of every pass in `passes`.
+    Returns a summary: {"files": [...], "passes": [{"pass", "status", "kind", "detail",
+    "files"}], "mb": ...}; status is "written", "skipped" (kind no_pixel / low_cover) or
+    "failed" (kind = reason code). Raises GetError if nothing can be done at all
+    (no connection, key refused, unknown server key ...)."""
+    out = {"files": [], "passes": [], "mb": 0.0}
+    if not passes:
+        print("No pass to download.")
+        return out
+    check_inputs(user, key)
+    if host_key:
+        check_host_key(host, port, host_key)
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+    except OSError as e:
+        raise GetError("write", f"{out_dir}: {e}") from None
+    cmd = ssh_command(user, key, host, port, debug)
+    t0, got = time.time(), 0
+    s = connect(cmd, tries, wait, debug)
+    try:
+        for i, p in enumerate(passes, 1):
+            print(f"[{i}/{len(passes)}] {p['t']:%Y-%m-%d %H:%M} "
+                  f"{'day' if p['dir'] == 'A' else 'night'}  {p['id']}", flush=True)
+            b0, n0, ta = s.nbytes, s.nreads, time.time()
+            rec = {"pass": p, "status": "failed", "kind": "other", "detail": "", "files": []}
+            for attempt in (1, 2):
+                try:
+                    status, r = read_pass(s, inst, p, area, chans, min_cover, max_mb)
+                    if status == "ok":
+                        rec.update(status="written", kind="", files=write_pass(r, p, area, out_dir))
+                        print("  written " + ", ".join(os.path.basename(x) for x in rec["files"]))
+                    else:
+                        rec.update(status="skipped", kind=status, detail=r)
+                        print(f"  {r} - skipped")
+                    break
+                except GetError as e:
+                    rec.update(kind=e.kind, detail=e.detail)
+                    print(f"  FAILED: {why(e.kind)}", flush=True)
+                    break
+                except Exception as e:                  # connection lost during the pass
+                    rec.update(kind="server_cut" if not s.timed_out else "timeout",
+                               detail="\n".join([f"{type(e).__name__}: {e}"] + list(s.said)[-5:]))
+                    print(f"  FAILED: {type(e).__name__}: {e}", flush=True)
+                    if s.alive() or attempt == 2:
+                        break
+                    got += s.nbytes
+                    s.nbytes = 0
+                    s.quit()
+                    s = connect(cmd, tries, wait, debug)   # GetError here ends the run
+                    b0, n0 = 0, 0
+            out["passes"].append(rec)
+            out["files"] += rec["files"]
+            print(f"  read {(s.nbytes - b0) / 1e6:.2f} MB in {s.nreads - n0} pieces, "
+                  f"{time.time() - ta:.0f} s", flush=True)
+    finally:
+        got += s.nbytes
+        s.quit()
+        out["mb"] = got / 1e6
+    n = {k: sum(r["status"] == k for r in out["passes"]) for k in ("written", "skipped", "failed")}
+    print(f"Done: {n['written']} written, {n['skipped']} skipped, {n['failed']} failed "
+          f"of {len(passes)} passes; {len(out['files'])} files in {out_dir}; "
+          f"read {out['mb']:.2f} MB in {time.time() - t0:.0f} s. Nothing overwritten.", flush=True)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--user", help="G-Portal user name")
+    ap.add_argument("--key", help="path to the private key (read only by ssh)")
+    ap.add_argument("--start", required=True, help="first day, UTC (YYYY-MM-DD)")
+    ap.add_argument("--end", help="last day, UTC (default = first day)")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--box", nargs=4, type=float, metavar=("W", "E", "S", "N"),
+                   help="area box, degrees (default Kara-Bogaz-Gol)")
+    g.add_argument("--circle", nargs=3, type=float, metavar=("LON", "LAT", "KM"),
+                   help="area circle: centre (degrees) and radius (km)")
+    inst = INSTRUMENTS["AMSR3"]
+    ap.add_argument("--channels", nargs="+", choices=list(inst["channels"]), default=inst["default"],
+                    help="frequencies, GHz (default 23.8 36.42)")
+    ap.add_argument("--min-cover", type=float, default=90,
+                    help="smallest part of the area with valid data, %% (5-100, default 90)")
+    ap.add_argument("--out-dir", default=OUT_DIR)
+    ap.add_argument("--search-only", action="store_true", help="list the passes and stop (no login)")
+    ap.add_argument("--tries", type=int, default=3, help="connection tries (default 3)")
+    ap.add_argument("--wait", type=int, default=120, help="seconds between tries (default 120)")
+    ap.add_argument("--max-mb", type=float, default=MAX_PASS_MB,
+                    help=f"stop a pass that needs more than this, MB (default {MAX_PASS_MB})")
+    ap.add_argument("--debug", action="store_true", help="let ssh print its connection steps")
+    a = ap.parse_args()
+
+    if not 5 <= a.min_cover <= 100:
+        sys.exit("--min-cover must be 5-100")
+    if a.tries < 1 or a.wait < 0 or a.max_mb <= 0:
+        sys.exit("--tries must be 1 or more, --wait 0 or more, --max-mb above 0")
+    try:
+        area = Area(circle=a.circle) if a.circle else Area(box=a.box or KBG_BOX)
+    except ValueError as e:
+        sys.exit(str(e))
+    day = lambda s: datetime.strptime(s, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    try:
+        start = day(a.start)
+        end = day(a.end or a.start) + timedelta(days=1)
+    except ValueError:
+        sys.exit("dates must look like 2025-09-18")
+    if end <= start:
+        sys.exit("--end is before --start")
+    try:
+        passes = find_passes(inst, area, start, end)
+        if a.search_only:
+            return
+        if not (a.user and a.key):
+            sys.exit("--user and --key are needed to download (or use --search-only)")
+        res = run(a.user, a.key, area, a.channels, a.min_cover, passes, inst, a.out_dir,
+                  a.tries, a.wait, a.debug, max_mb=a.max_mb)
+    except GetError as e:
+        sys.exit(f"\nSTOPPED: {why(e.kind)}\n\nTechnical details:\n{e.detail}")
+    failed = [r for r in res["passes"] if r["status"] == "failed"]
+    if failed:
+        print(f"\n{len(failed)} passes failed:")
+        for r in failed:
+            print(f"  {r['pass']['t']:%Y-%m-%d %H:%M}  {why(r['kind'])}\n      {r['detail']}")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

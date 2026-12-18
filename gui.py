@@ -3,11 +3,16 @@
 Run from the project folder:
     python -m streamlit run gui.py
 
-This version only reads files already in the folder (no internet).
-The only file it writes is a map PNG, on request, under a new name
-(_2, _3 ... if the name exists); nothing is ever overwritten.
+Only the pair search (JAXA catalogue) and the Download tab (catalogue and SFTP)
+use the internet; the rest only reads files already in the folder. Files
+written: a new pairs CSV after each pair search, a map PNG on request, and the
+downloaded areas in the folder data/amsr3_subsets. Data and results are looked
+for in their subfolders (see paths.py) and at the top of the project folder. A
+file that exists is never overwritten (_2, _3 ... are added to the name).
 """
 
+import contextlib
+import datetime as dt
 import glob
 import os
 import re
@@ -17,7 +22,10 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
+import amsr3_get
 import amsr3_map
+import coincidence
+import paths
 from locales import _T
 
 st.set_page_config(
@@ -30,9 +38,11 @@ st.set_page_config(
 HERE = os.path.dirname(os.path.abspath(__file__))  # data and results are looked for here
 
 
-def files(pattern):
-    """Names (not paths) of the files in the folder matching pattern, sorted."""
-    return sorted(os.path.basename(p) for p in glob.glob(os.path.join(HERE, pattern)))
+def files(pattern, *kinds):
+    """Files matching pattern in the subfolders of `kinds` and at the top of the project
+    folder, as paths relative to the project folder, sorted."""
+    places = [paths.folder(k) for k in kinds] + [HERE]
+    return sorted({os.path.relpath(p, HERE) for d in places for p in glob.glob(os.path.join(d, pattern))})
 
 
 def show_table(df, keep):
@@ -44,6 +54,87 @@ def show_table(df, keep):
     if "status" in df.columns:
         df["status"] = df["status"].map(lambda v: L.get(v, v))
     st.dataframe(df.rename(columns=L["cols"]), hide_index=True, width="stretch")
+
+
+# ─── Helpers for the tabs that use the internet ───────────────────────────────
+class _LiveLog:
+    """Shows the printed messages in the page while the program works."""
+
+    def __init__(self, box):
+        self.box, self.text = box, ""
+
+    def write(self, s):
+        self.text += s
+        if s.endswith("\n"):
+            self.box.code(self.text[-8000:])  # last lines only
+        return len(s)
+
+    def flush(self):
+        pass
+
+
+def _md(text):
+    """Text for Streamlit markdown: "$" would start a formula."""
+    return text.replace("$", "\\$")
+
+
+def _show_stop(kind, detail):
+    """Plain reason in the current language, technical text below (as in Lerma)."""
+    st.error(_md(L["get_why"](kind)))
+    if detail:
+        with st.expander(L["get_details"], expanded=False):
+            st.code(detail, language=None)
+
+
+def _show_result(res):
+    """Summary, then one line per reason with the passes it concerns, then details."""
+    by = {"written": [], "skipped": [], "failed": []}
+    for r in res["passes"]:
+        by[r["status"]].append(r)
+    (st.success if by["written"] else st.info)(L["get_result"](
+        len(by["written"]), len(by["skipped"]), len(by["failed"]), res["mb"]))
+    for status, head, style in (("skipped", L["get_skipped"], st.info),
+                                ("failed", L["get_failed"], st.warning)):
+        if not by[status]:
+            continue
+        kinds = {}
+        for r in by[status]:
+            kinds.setdefault(r["kind"], []).append(r["pass"]["t"].strftime("%Y-%m-%d %H:%M"))
+        lines = []
+        for kind, times in kinds.items():
+            text = (L.get(f"get_skip_{kind}") if status == "skipped" else None) or L["get_why"](kind)
+            more = ", …" if len(times) > 6 else ""
+            lines.append(f"- **{text}** ({len(times)}: {', '.join(times[:6])}{more})")
+        style(_md(head + "\n\n" + "\n".join(lines)))
+    if by["failed"]:
+        with st.expander(L["get_details"], expanded=False):
+            st.code("\n".join(f"{r['pass']['t']:%Y-%m-%d %H:%M}  {r['kind']}  {r['pass']['id']}\n"
+                               f"    {r['detail']}" for r in by["failed"]), language=None)
+
+
+def area_inputs(prefix):
+    """Rectangle or circle, same fields in every tab (keys start with prefix).
+    Returns the area, or None (with a message) if the numbers do not make an area."""
+    form = st.radio(L["get_area"], [0, 1], horizontal=True, key=f"{prefix}_form",
+                    format_func=lambda i: [L["get_box"], L["get_circle"]][i])
+    if form == 0:
+        cw, ce, cs, cn = st.columns(4)
+        args = {"box": [
+            cw.number_input(L["west"], value=52.3, step=0.1, format="%.2f", key=f"{prefix}_w"),
+            ce.number_input(L["east"], value=55.2, step=0.1, format="%.2f", key=f"{prefix}_e"),
+            cs.number_input(L["south"], value=40.2, step=0.1, format="%.2f", key=f"{prefix}_s"),
+            cn.number_input(L["north"], value=42.7, step=0.1, format="%.2f", key=f"{prefix}_n")]}
+    else:
+        cx, cy, cr = st.columns(3)
+        args = {"circle": [
+            cx.number_input(L["get_lon"], value=53.6, step=0.1, format="%.2f", key=f"{prefix}_lon"),
+            cy.number_input(L["get_lat"], value=41.3, step=0.1, format="%.2f", key=f"{prefix}_lat"),
+            cr.number_input(L["get_radius"], value=60.0, step=5.0, format="%.0f", key=f"{prefix}_r")]}
+    try:
+        return amsr3_get.Area(**args)
+    except ValueError:
+        st.error(L["get_bad_area"])
+        return None
 
 
 # ─── Sidebar ──────────────────────────────────────────────────────────────────
@@ -83,7 +174,7 @@ st.caption(L["subtitle"])
 # the same tab under its new name (same pattern as Lerma).
 if "_tab_idx" not in st.session_state:
     st.session_state["_tab_idx"] = 0
-_tab_labels = [L["tab_pairs"], L["tab_ice"], L["tab_map"]]
+_tab_labels = [L["tab_pairs"], L["tab_ice"], L["tab_get"], L["tab_map"]]
 st.session_state["_tab_key"] = _tab_labels[st.session_state["_tab_idx"]]
 
 
@@ -92,12 +183,40 @@ def _on_tab_change():
         st.session_state["_tab_idx"] = _tab_labels.index(st.session_state["_tab_key"])
 
 
-tab_pairs, tab_ice, tab_map = st.tabs(_tab_labels, key="_tab_key", on_change=_on_tab_change)
+tab_pairs, tab_ice, tab_get, tab_map = st.tabs(_tab_labels, key="_tab_key",
+                                               on_change=_on_tab_change)
 
 # ─── AMSR2 / AMSR3 pairs ──────────────────────────────────────────────────────
 with tab_pairs:
     st.caption(L["pairs_help"])
-    names = files("*pairs*.csv")
+    with st.expander(L["ps_title"], expanded=not files("*pairs*.csv", "pairs")):
+        st.caption(L["ps_help"])
+        c1, c2 = st.columns(2)
+        p0 = c1.date_input(L["get_start"], value=dt.date(2025, 8, 11), format="YYYY-MM-DD",
+                           key="ps_d0")
+        p1 = c2.date_input(L["get_end"], value=dt.datetime.now(dt.timezone.utc).date(),
+                           format="YYYY-MM-DD", key="ps_d1")
+        ps_area = area_inputs("ps")
+        ps_cover = st.slider(L["ps_cover"], 5, 100, 90, step=5, key="ps_cover")
+        if p1 < p0:
+            st.error(L["get_bad_dates"])
+        if st.button(L["ps_search"], disabled=ps_area is None or p1 < p0, key="ps_btn"):
+            start = dt.datetime(p0.year, p0.month, p0.day, tzinfo=dt.timezone.utc)
+            end = dt.datetime(p1.year, p1.month, p1.day, tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
+            with st.spinner(L["ps_running"]):
+                try:
+                    with contextlib.redirect_stdout(_LiveLog(st.empty())):
+                        pairs = coincidence.find_pairs(ps_area, start, end, min_cover=ps_cover)
+                        out, _ = coincidence.write_pairs(
+                            paths.new(f"amsr2_amsr3_pairs_{p0:%Y%m%d}_{p1:%Y%m%d}.csv", "pairs"),
+                            pairs, ps_area)
+                    st.session_state["pairs_file"] = os.path.relpath(out, HERE)  # show the new file
+                    st.success(L["ps_saved"](os.path.relpath(out, HERE), len(pairs)))
+                except SystemExit as e:     # get_json stops after its tries
+                    _show_stop("catalogue", str(e))
+                except OSError as e:
+                    _show_stop("write", f"{type(e).__name__}: {e}")
+    names = files("*pairs*.csv", "pairs")
     if not names:
         st.info(L["no_files"]("*pairs*.csv"))
     else:
@@ -118,15 +237,17 @@ with tab_pairs:
             keep &= df["pass"].str.startswith("day")
         elif pick == 2:
             keep &= df["pass"].str.startswith("night")
+        if "area" in df.columns and len(df):
+            st.caption(L["ps_area"](df["area"].iloc[0]))
         st.markdown(L["n_pairs"](int(keep.sum()), len(df)))
         show_table(df[keep], ["date_utc", "pass", "amsr2_utc", "amsr3_utc",
-                              "gap_min_amsr3_minus_amsr2", "note",
-                              "amsr2_quality", "amsr3_quality"])
+                              "gap_min_amsr3_minus_amsr2", "amsr2_cover_pct", "amsr3_cover_pct",
+                              "note", "amsr2_quality", "amsr3_quality"])
 
 # ─── ICESat-2 crossings ───────────────────────────────────────────────────────
 with tab_ice:
     st.caption(L["ice_help"])
-    names = files("icesat2*crossings*.csv")
+    names = files("icesat2*crossings*.csv", "icesat2")
     if not names:
         st.info(L["no_files"]("icesat2*crossings*.csv"))
     else:
@@ -145,7 +266,7 @@ with tab_ice:
 # ─── AMSR3 map ────────────────────────────────────────────────────────────────
 with tab_map:
     st.caption(L["map_help"])
-    ncs = files("GGWAM3_*S1BTBB*.nc")
+    ncs = files("GGWAM3_*S1BTBB*.nc", "amsr3")
     if not ncs:
         st.info(L["no_files"]("GGWAM3_*S1BTBB*.nc"))
     else:
@@ -157,12 +278,11 @@ with tab_map:
             return f"{y}-{mo}-{d} {h}:{mi}, {L['asc' if ad == 'A' else 'desc']} — {n}"
 
         nc = st.selectbox(L["nc"], ncs, format_func=nc_label, key="map_nc")
-        tracks = [""] + files("bathy_*_atl13.csv")
-        track = st.selectbox(L["track"], tracks, key="map_track",
-                             index=tracks.index("bathy_20260618_1011_atl13.csv")
-                             if "bathy_20260618_1011_atl13.csv" in tracks else 0,
+        tracks = [""] + files("bathy_*_atl13.csv", "bathy")
+        first = next((t for t in tracks if os.path.basename(t) == "bathy_20260618_1011_atl13.csv"), "")
+        track = st.selectbox(L["track"], tracks, key="map_track", index=tracks.index(first),
                              format_func=lambda n: n or L["no_track"])
-        shores = files("*shoreline*.csv")
+        shores = files("*shoreline*.csv", "shoreline")
         shore = st.selectbox(L["shore"], shores, key="map_shore") if shores else ""
 
         st.markdown(L["box"])
@@ -196,5 +316,73 @@ with tab_map:
                 st.info(L["redraw"])
             st.pyplot(fig, width="stretch")
             if st.button(L["save"], key="map_save"):
-                used = amsr3_map.save_png(fig, os.path.join(HERE, out))
-                st.success(L["saved"](os.path.basename(used)))
+                used = amsr3_map.save_png(fig, paths.new(out, "maps"))
+                st.success(L["saved"](os.path.relpath(used, HERE)))
+
+# ─── Download ─────────────────────────────────────────────────────────────────
+with tab_get:
+    st.caption(L["get_help"])
+    inst_key = st.selectbox(L["get_inst"], list(amsr3_get.INSTRUMENTS), key="get_inst",
+                            format_func=lambda k: amsr3_get.INSTRUMENTS[k]["label"])
+    inst = amsr3_get.INSTRUMENTS[inst_key]
+    c1, c2 = st.columns(2)
+    d0 = c1.date_input(L["get_start"], value=dt.date(2025, 9, 18), format="YYYY-MM-DD",
+                       key="get_d0")
+    d1 = c2.date_input(L["get_end"], value=dt.date(2025, 9, 18), format="YYYY-MM-DD",
+                       key="get_d1")
+    area = area_inputs("get")
+    cover = st.slider(L["get_cover"], 5, 100, 90, step=5, key="get_cover")
+    chans = st.multiselect(L["get_chans"], list(inst["channels"]), default=inst["default"],
+                           format_func=L["ghz"], key="get_chans")
+    cu, ck = st.columns(2)
+    user = cu.text_input(L["get_user"], key="get_user")
+    keyfile = ck.text_input(L["get_key"], help=L["get_key_help"], key="get_keyfile")
+    keyfile = keyfile.strip().strip('"')  # Windows "Copy as path" adds quotes
+    out_dir = amsr3_get.OUT_DIR
+    st.caption(L["get_out"](out_dir))
+
+    if d1 < d0:
+        st.error(L["get_bad_dates"])
+    ok = area is not None and d1 >= d0
+    search_id = (inst_key, d0, d1, area.text() if area else "")
+
+    if st.button(L["get_search"], disabled=not ok, key="get_search_btn"):
+        start = dt.datetime(d0.year, d0.month, d0.day, tzinfo=dt.timezone.utc)
+        end = dt.datetime(d1.year, d1.month, d1.day, tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
+        with st.spinner(L["get_searching"]):
+            try:
+                with contextlib.redirect_stdout(_LiveLog(st.empty())):
+                    passes = amsr3_get.find_passes(inst, area, start, end)
+                st.session_state["_get_found"] = (search_id, passes)
+            except amsr3_get.GetError as e:
+                _show_stop(e.kind, e.detail)
+
+    found = st.session_state.get("_get_found")
+    if found and found[0] != search_id:
+        st.info(L["get_research"])
+    elif found:
+        passes = found[1]
+        if not passes:
+            st.info(L["get_none"])
+        else:
+            st.markdown(L["get_found"](len(passes)))
+            st.dataframe(pd.DataFrame({
+                L["get_cols"]["time"]: [p["t"].strftime("%Y-%m-%d %H:%M") for p in passes],
+                L["get_cols"]["pass"]: [L["pass_day"] if p["dir"] == "A" else L["pass_night"]
+                                        for p in passes],
+                L["get_cols"]["file"]: [p["id"] for p in passes]}),
+                hide_index=True, width="stretch")
+            ready = bool(user and keyfile and chans)
+            if not ready:
+                st.caption(L["get_need"])
+            if st.button(L["get_go"], type="primary", disabled=not ready, key="get_go_btn"):
+                with st.spinner(L["get_running"]):
+                    try:
+                        with contextlib.redirect_stdout(_LiveLog(st.empty())):
+                            res = amsr3_get.run(user, keyfile, area, chans, cover, passes,
+                                                inst, out_dir)
+                        _show_result(res)
+                    except amsr3_get.GetError as e:  # nothing could be done at all
+                        _show_stop(e.kind, e.detail)
+                    except Exception as e:           # not foreseen: still say what happened
+                        _show_stop("other", f"{type(e).__name__}: {e}")

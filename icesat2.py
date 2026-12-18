@@ -46,6 +46,8 @@ import earthaccess
 import numpy as np
 import h5py
 
+import paths
+
 BEAMS = ("gt1l", "gt1r", "gt2l", "gt2r", "gt3l", "gt3r")
 PRODUCTS = {            # latitude, longitude, time variable; default version
     "ATL13": ("segment_lat", "segment_lon", "delta_time", "007"),
@@ -63,7 +65,7 @@ REPEAT_IS2 = timedelta(days=90, hours=19, minutes=39, seconds=56)  # ICESat-2 tr
 REPEAT_AMSR = timedelta(days=48)    # AMSR2/AMSR3 pair pattern repeat
 TRACK_TOL_S = 600       # same track if off the repeat by less than this, seconds
 RUN_GAP = 1000          # in-band points farther apart in index are read separately
-CACHE = "icesat2_cache.json"    # crossings already read, per granule and box
+CACHE = paths.kept("icesat2_cache.json", "icesat2")  # crossings already read, per granule and box
 TIMEOUT = aiohttp.ClientTimeout(total=60)   # per request (one block); library default is 300 s
 TRIES = 2               # attempts per granule
 
@@ -190,6 +192,7 @@ def load_cache():
 def save_cache(cache):
     """Write the cache to a temporary file, then swap it in: a run stopped in
     the middle of writing cannot leave a broken (and so lost) cache."""
+    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
     with open(CACHE + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(cache, fh, indent=1)
     os.replace(CACHE + ".tmp", CACHE)
@@ -272,9 +275,10 @@ def main():
     args = ap.parse_args()
     atl24 = args.product == "ATL24"
     version = args.version or PRODUCTS[args.product][3]
-    out = args.out or ("icesat2_atl24_crossings.csv" if atl24 else "icesat2_crossings.csv")
+    out = paths.new(args.out or ("icesat2_atl24_crossings.csv" if atl24 else "icesat2_crossings.csv"),
+                    "icesat2")
 
-    pairs = read_pairs(args.pairs, args.all_pairs)
+    pairs = read_pairs(paths.find(args.pairs, "pairs"), args.all_pairs)
     print(f"{len(pairs)} AMSR2/AMSR3 pairs read from {args.pairs}"
           f" ({'all' if args.all_pairs else 'close=yes only'})")
     if not pairs:

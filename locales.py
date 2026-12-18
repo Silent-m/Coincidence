@@ -10,17 +10,30 @@ _T = {
   "title":        "🛰️ Coincidence",
   "subtitle":     ("Near-simultaneous satellite observations of one area: "
                    "AMSR2, AMSR3 and ICESat-2."),
-  "folder":       lambda p: f"Data folder: `{p}`",
-  "offline":      ("This version only shows files already in the folder. "
-                   "It does not use the internet."),
+  "folder":       lambda p: f"Project folder: `{p}`",
+  "offline":      ("Only the pair search (JAXA catalogue) and the Download tab (catalogue and "
+                   "SFTP) use the internet. The rest only shows files already in the folder."),
   "tab_pairs":    "📡 AMSR2 / AMSR3 pairs",
   "tab_ice":      "🔦 ICESat-2 crossings",
   "tab_map":      "🗺️ AMSR3 map",
+  "tab_get":      "⬇️ Download",
   "file":         "Results file",
   "no_files":     lambda pat: f"No file matching `{pat}` in the folder.",
   # pairs
-  "pairs_help":   ("Each row is one AMSR2 overpass and one AMSR3 overpass of the point "
+  "pairs_help":   ("Each row is one AMSR2 overpass and one AMSR3 overpass of the area "
                    "in the same direction (day or night). Gap = AMSR3 time minus AMSR2 time."),
+  "ps_title":     "🔍 New search for pairs",
+  "ps_help":      ("Asks the JAXA catalogue for the AMSR2 and AMSR3 L1B passes over the area in "
+                   "the chosen days and pairs them (same direction, at most 100 min apart). "
+                   "The result is written to a new file. Covered part = part of the area inside "
+                   "the outline of the pass given by the catalogue (rough); the exact part is "
+                   "known only from the data (Download tab). No login is needed."),
+  "ps_cover":     "Smallest part of the area inside each pass (AMSR2 and AMSR3), %",
+  "ps_search":    "🔍 Search pairs",
+  "ps_running":   "Asking the JAXA catalogue (one request per month and instrument)…",
+  "ps_saved":     lambda name, n: (f"Pairs found: {n}. Saved as `{name}` "
+                                   "(an existing file is never replaced)."),
+  "ps_area":      lambda t: f"Area: {t}",
   "gap":          "Time gap between AMSR2 and AMSR3, minutes (absolute value)",
   "pass":         "Pass",
   "pass_all":     "All",
@@ -52,20 +65,101 @@ _T = {
   "map_of":       lambda name: f"Map from `{name}`",
   "redraw":       "The map was drawn in the other language. Click \"Draw map\" to redraw it.",
   "asc": "ascending", "desc": "descending",
+  # download
+  "get_help":     ("Finds the passes over the area in the chosen days and downloads only the area "
+                   "and the chosen channels: a small .nc file and one .txt file per frequency. "
+                   "The whole file is not downloaded."),
+  "get_inst":     "Instrument",
+  "get_start":    "First day (UTC)",
+  "get_end":      "Last day (UTC)",
+  "get_area":     "Area",
+  "get_box":      "Rectangle",
+  "get_circle":   "Circle",
+  "get_lon":      "Centre longitude, °E",
+  "get_lat":      "Centre latitude, °N",
+  "get_radius":   "Radius, km",
+  "get_cover":    "Smallest part of the area that must have data, %",
+  "get_chans":    "Channels",
+  "ghz":          lambda f: f"{f} GHz",
+  "get_user":     "G-Portal user name",
+  "get_key":      "Private key file (full path)",
+  "get_key_help": "Read only by ssh for this download. Not saved.",
+  "get_out":      lambda p: f"Files are written to `{p}` (an existing file is never replaced).",
+  "get_bad_area": "Check the area: West < East, South < North, radius 1–2000 km.",
+  "get_bad_dates": "The last day must not be before the first day.",
+  "get_search":   "🔍 Search passes",
+  "get_searching": "Asking the JAXA catalogue…",
+  "get_found":    lambda n: f"Passes found: {n}. Times are estimates.",
+  "get_none":     "No pass found.",
+  "get_research": "The settings changed. Click \"Search passes\" again.",
+  "get_need":     "Enter the user name, the key file and at least one channel.",
+  "get_go":       "⬇️ Download the area",
+  "get_running":  "Downloading…",
+  "get_cols":     {"time": "Time over the area (UTC)", "pass": "Pass", "file": "File"},
+  "get_why":      lambda kind: {
+      "catalogue":    "The JAXA catalogue did not answer. Try again later.",
+      "no_ssh":       ("The ssh program was not found. In Windows: Settings → System → Optional "
+                       "features → add \"OpenSSH Client\"."),
+      "bad_user":     "The user name may contain only Latin letters, digits and . _ - @",
+      "no_key":       "The key file was not found. Give the full path, e.g. D:\\Soft\\privatekey.key",
+      "ppk_key":      "This is a PuTTY key (.ppk). Use the OpenSSH key file (privatekey.key).",
+      "key_open":     ("ssh refuses the key because other users can read it. Fix it once in "
+                       "PowerShell: icacls \"KEY FILE\" /inheritance:r /grant:r "
+                       "\"$env:USERDOMAIN\\$($env:USERNAME):(R)\""),
+      "key_bad":      ("ssh cannot use the key file: wrong format, or the key has a password. "
+                       "Use the OpenSSH key without a password."),
+      "key_refused":  ("The server refused the login: wrong user name, this key is not "
+                       "registered for this user at G-Portal, or the key has a password."),
+      "host_unknown": ("This computer does not know the JAXA server key yet. Connect once with "
+                       "plain sftp, check that the key is SHA256:R4U9CMPo2RaB0ODvAxxUoyzVB7Fc0O3cPJIUclSp+rw, "
+                       "answer yes, type bye, then try again."),
+      "host_changed": ("STOPPED FOR SAFETY: the JAXA server key is not the recorded one "
+                       "(SHA256:R4U9…+rw). Nothing was downloaded. Do not continue until JAXA "
+                       "confirms a key change."),
+      "no_dns":       "The server name was not found: no internet, or the name server does not answer.",
+      "no_connect":   ("The JAXA SFTP server did not let us in (no answer, or the connection was "
+                       "cut). This server is often unstable: try again later."),
+      "server_cut":   ("The JAXA server closed the connection. This server is often unstable: "
+                       "try again later."),
+      "timeout":      "The JAXA server did not answer for 60 s. Try again later.",
+      "bad_name":     "The catalogue gave an unexpected file name; it was not used.",
+      "not_found":    "The file is not on the SFTP server (moved, or not published yet).",
+      "bad_file":     "The file could not be read as an AMSR3 L1B file.",
+      "too_much":     "This pass would need too much traffic; it was stopped.",
+      "write":        "The result could not be written (disk full, or no permission in the folder).",
+  }.get(kind, "Unexpected error: see the technical details."),
+  "get_details":  "Technical details",
+  "get_result":   lambda w, sk, f, mb: (f"Passes written: {w}, skipped: {sk}, failed: {f}. "
+                                        f"Read {mb:.1f} MB."),
+  "get_skip_no_pixel": "no pixel in the area",
+  "get_skip_low_cover": "too little of the area has data",
+  "get_skipped":  "Skipped (nothing wrong):",
+  "get_failed":   "Failed:",
   # help and exit
   "btn_help":     "❓ Help",
   "help_title":   "Help",
   "help_text":    (
       "**What the program does.** It finds times when different satellites observe "
       "the same area close in time, and shows the results.\n\n"
-      "**📡 AMSR2 / AMSR3 pairs.** The pairs found by `coincidence.py`. Use the slider "
+      "**📡 AMSR2 / AMSR3 pairs.** \"New search for pairs\" asks the JAXA catalogue for "
+      "the passes over an area (rectangle or circle) in the chosen days and writes a new "
+      "pairs file; a pass is left out if less of the area lies inside it than you asked "
+      "for. The tab also shows the files written by `coincidence.py`. Use the slider "
       "to choose the time gap, and the buttons to choose day or night passes.\n\n"
       "**🔦 ICESat-2 crossings.** The ICESat-2 crossings found by `icesat2.py`, "
       "with the nearest AMSR2/AMSR3 pair. \"Predicted\" rows are forecasts.\n\n"
+      "**⬇️ Download.** Choose the instrument, the days, the area (rectangle or circle), "
+      "the smallest covered part of the area and the channels. \"Search passes\" lists "
+      "the passes; \"Download the area\" reads only the area and the chosen channels "
+      "from each file on the JAXA server and writes a small .nc file and one .txt file "
+      "per frequency to the folder data\\amsr3_subsets. A pass is skipped if less of the area "
+      "has data than you asked for.\n\n"
       "**🗺️ AMSR3 map.** Choose an AMSR3 file, a track and the map area, then click "
       "\"Draw map\". \"Save PNG\" writes the picture to the folder.\n\n"
-      "**Files.** The program reads the files in its own folder. It never changes "
-      "or replaces them; a saved map always gets a new name.\n\n"
+      "**Files.** Data are kept in the folder data, results in the folder results "
+      "(one subfolder per kind, e.g. results\\maps); files left at the top of the "
+      "project folder are found too. The program never changes or replaces a file; "
+      "a new result always gets a new name.\n\n"
       "**Exit.** The \"Exit\" button stops the program. Then close the browser tab."),
   "btn_exit":     "⏹  Exit",
   "exit_help":    "Close the program",
@@ -79,6 +173,7 @@ _T = {
     "beams": "Beams", "n_points": "Points in box",
     "gap_min_icesat2_minus_amsr2": "Gap ICESat-2−AMSR2, min",
     "gap_min_icesat2_minus_amsr3": "Gap ICESat-2−AMSR3, min",
+    "amsr2_cover_pct": "AMSR2 covers, %", "amsr3_cover_pct": "AMSR3 covers, %",
   },
   "val": {"day (asc)": "day (asc)", "night (desc)": "night (desc)",
           "partial scene: time estimate unreliable": "partial scene: time estimate unreliable",
@@ -88,17 +183,30 @@ _T = {
   "title":        "🛰️ Coincidence",
   "subtitle":     ("Близкие по времени спутниковые наблюдения одного района: "
                    "AMSR2, AMSR3 и ICESat-2."),
-  "folder":       lambda p: f"Папка с данными: `{p}`",
-  "offline":      ("Эта версия только показывает файлы, которые уже есть в папке. "
-                   "Интернет не используется."),
+  "folder":       lambda p: f"Папка проекта: `{p}`",
+  "offline":      ("Интернет используют только поиск пар (каталог JAXA) и вкладка «Загрузка» "
+                   "(каталог и SFTP). Остальное только показывает файлы из папки."),
   "tab_pairs":    "📡 Пары AMSR2 / AMSR3",
   "tab_ice":      "🔦 Пролёты ICESat-2",
   "tab_map":      "🗺️ Карта AMSR3",
+  "tab_get":      "⬇️ Загрузка",
   "file":         "Файл результатов",
   "no_files":     lambda pat: f"В папке нет файла `{pat}`.",
   # pairs
-  "pairs_help":   ("Каждая строка — один пролёт AMSR2 и один пролёт AMSR3 над точкой "
+  "pairs_help":   ("Каждая строка — один пролёт AMSR2 и один пролёт AMSR3 над районом "
                    "в одном направлении (день или ночь). Разница = время AMSR3 минус время AMSR2."),
+  "ps_title":     "🔍 Новый поиск пар",
+  "ps_help":      ("Запрашивает в каталоге JAXA пролёты AMSR2 и AMSR3 (L1B) над районом в "
+                   "выбранные дни и составляет пары (одно направление, не больше 100 мин). "
+                   "Результат записывается в новый файл. Покрытая часть — часть района внутри "
+                   "контура пролёта из каталога (грубо); точная часть видна только по данным "
+                   "(вкладка «Загрузка»). Вход в учётную запись не нужен."),
+  "ps_cover":     "Наименьшая часть района внутри каждого пролёта (AMSR2 и AMSR3), %",
+  "ps_search":    "🔍 Найти пары",
+  "ps_running":   "Запрос к каталогу JAXA (по запросу на месяц и прибор)…",
+  "ps_saved":     lambda name, n: (f"Найдено пар: {n}. Сохранено как `{name}` "
+                                   "(существующий файл никогда не заменяется)."),
+  "ps_area":      lambda t: f"Район: {t}",
   "gap":          "Разница во времени между AMSR2 и AMSR3, мин (по модулю)",
   "pass":         "Пролёт",
   "pass_all":     "Все",
@@ -132,20 +240,102 @@ _T = {
   "map_of":       lambda name: f"Карта по файлу `{name}`",
   "redraw":       "Карта построена на другом языке. Нажмите «Построить карту», чтобы перестроить её.",
   "asc": "восходящий", "desc": "нисходящий",
+  # download
+  "get_help":     ("Находит пролёты над районом в выбранные дни и загружает только район "
+                   "и выбранные каналы: небольшой файл .nc и по одному файлу .txt на частоту. "
+                   "Весь файл не загружается."),
+  "get_inst":     "Прибор",
+  "get_start":    "Первый день (UTC)",
+  "get_end":      "Последний день (UTC)",
+  "get_area":     "Район",
+  "get_box":      "Прямоугольник",
+  "get_circle":   "Круг",
+  "get_lon":      "Долгота центра, ° в. д.",
+  "get_lat":      "Широта центра, ° с. ш.",
+  "get_radius":   "Радиус, км",
+  "get_cover":    "Наименьшая часть района с данными, %",
+  "get_chans":    "Каналы",
+  "ghz":          lambda f: f"{f.replace('.', ',')} ГГц",
+  "get_user":     "Имя пользователя G-Portal",
+  "get_key":      "Файл закрытого ключа (полный путь)",
+  "get_key_help": "Читается только программой ssh для этой загрузки. Не сохраняется.",
+  "get_out":      lambda p: f"Файлы записываются в `{p}` (существующий файл никогда не заменяется).",
+  "get_bad_area": "Проверьте район: Запад < Востока, Юг < Севера, радиус 1–2000 км.",
+  "get_bad_dates": "Последний день не может быть раньше первого.",
+  "get_search":   "🔍 Найти пролёты",
+  "get_searching": "Запрос к каталогу JAXA…",
+  "get_found":    lambda n: f"Найдено пролётов: {n}. Время — оценка.",
+  "get_none":     "Пролётов не найдено.",
+  "get_research": "Настройки изменились. Нажмите «Найти пролёты» ещё раз.",
+  "get_need":     "Введите имя пользователя, файл ключа и хотя бы один канал.",
+  "get_go":       "⬇️ Загрузить район",
+  "get_running":  "Загрузка…",
+  "get_cols":     {"time": "Время над районом (UTC)", "pass": "Пролёт", "file": "Файл"},
+  "get_why":      lambda kind: {
+      "catalogue":    "Каталог JAXA не ответил. Попробуйте позже.",
+      "no_ssh":       ("Программа ssh не найдена. В Windows: Параметры → Система → Дополнительные "
+                       "компоненты → добавить «Клиент OpenSSH»."),
+      "bad_user":     "Имя пользователя может содержать только латинские буквы, цифры и . _ - @",
+      "no_key":       "Файл ключа не найден. Укажите полный путь, например D:\\Soft\\privatekey.key",
+      "ppk_key":      "Это ключ PuTTY (.ppk). Укажите ключ в формате OpenSSH (privatekey.key).",
+      "key_open":     ("ssh не принимает ключ, потому что его могут читать другие пользователи. "
+                       "Исправить один раз в PowerShell: icacls \"ФАЙЛ КЛЮЧА\" /inheritance:r "
+                       "/grant:r \"$env:USERDOMAIN\\$($env:USERNAME):(R)\""),
+      "key_bad":      ("ssh не может использовать файл ключа: неверный формат или ключ с паролем. "
+                       "Нужен ключ OpenSSH без пароля."),
+      "key_refused":  ("Сервер отказал во входе: неверное имя пользователя, этот ключ не "
+                       "зарегистрирован для этого пользователя в G-Portal, или у ключа есть пароль."),
+      "host_unknown": ("Этот компьютер ещё не знает ключ сервера JAXA. Подключитесь один раз "
+                       "обычной командой sftp, проверьте, что ключ — "
+                       "SHA256:R4U9CMPo2RaB0ODvAxxUoyzVB7Fc0O3cPJIUclSp+rw, ответьте yes, "
+                       "введите bye и повторите."),
+      "host_changed": ("ОСТАНОВЛЕНО ДЛЯ БЕЗОПАСНОСТИ: ключ сервера JAXA не совпадает с записанным "
+                       "(SHA256:R4U9…+rw). Ничего не загружено. Не продолжайте, пока JAXA не "
+                       "подтвердит смену ключа."),
+      "no_dns":       "Имя сервера не найдено: нет интернета или не отвечает сервер имён (DNS).",
+      "no_connect":   ("Сервер SFTP JAXA не пустил (нет ответа или соединение оборвалось). "
+                       "Этот сервер часто работает с перебоями: попробуйте позже."),
+      "server_cut":   ("Сервер JAXA закрыл соединение. Этот сервер часто работает с перебоями: "
+                       "попробуйте позже."),
+      "timeout":      "Сервер JAXA не отвечал 60 с. Попробуйте позже.",
+      "bad_name":     "Каталог выдал необычное имя файла; оно не использовано.",
+      "not_found":    "Файла нет на сервере SFTP (перемещён или ещё не опубликован).",
+      "bad_file":     "Файл не удалось прочитать как файл AMSR3 L1B.",
+      "too_much":     "Для этого пролёта нужно слишком много трафика; он остановлен.",
+      "write":        "Результат не удалось записать (диск заполнен или нет прав на папку).",
+  }.get(kind, "Непредвиденная ошибка: см. технические подробности."),
+  "get_details":  "Технические подробности",
+  "get_result":   lambda w, sk, f, mb: (f"Пролётов записано: {w}, пропущено: {sk}, "
+                                        f"с ошибкой: {f}. Прочитано "
+                                        + f"{mb:.1f}".replace(".", ",") + " МБ."),
+  "get_skip_no_pixel": "в районе нет ни одного пикселя",
+  "get_skip_low_cover": "данные покрывают слишком малую часть района",
+  "get_skipped":  "Пропущено (это не ошибка):",
+  "get_failed":   "С ошибкой:",
   # help and exit
   "btn_help":     "❓ Справка",
   "help_title":   "Справка",
   "help_text":    (
       "**Что делает программа.** Находит моменты, когда разные спутники наблюдают "
       "один и тот же район близко по времени, и показывает результаты.\n\n"
-      "**📡 Пары AMSR2 / AMSR3.** Пары, найденные `coincidence.py`. Ползунок задаёт "
+      "**📡 Пары AMSR2 / AMSR3.** «Новый поиск пар» запрашивает в каталоге JAXA пролёты "
+      "над районом (прямоугольник или круг) в выбранные дни и записывает новый файл пар; "
+      "пролёт не учитывается, если в него попадает меньшая часть района, чем задано. "
+      "Вкладка показывает и файлы, записанные `coincidence.py`. Ползунок задаёт "
       "разницу во времени, кнопки — дневные или ночные пролёты.\n\n"
       "**🔦 Пролёты ICESat-2.** Пролёты ICESat-2, найденные `icesat2.py`, "
       "с ближайшей парой AMSR2/AMSR3. Строки «прогноз» — это прогноз.\n\n"
+      "**⬇️ Загрузка.** Выберите прибор, дни, район (прямоугольник или круг), "
+      "наименьшую покрытую часть района и каналы. «Найти пролёты» показывает пролёты; "
+      "«Загрузить район» читает из каждого файла на сервере JAXA только район и выбранные "
+      "каналы и записывает небольшой файл .nc и по одному файлу .txt на частоту в папку "
+      "data\\amsr3_subsets. Пролёт пропускается, если данных в районе меньше, чем задано.\n\n"
       "**🗺️ Карта AMSR3.** Выберите файл AMSR3, трек и район карты, затем нажмите "
       "«Построить карту». «Сохранить PNG» записывает картинку в папку.\n\n"
-      "**Файлы.** Программа читает файлы в своей папке. Она их никогда не изменяет "
-      "и не заменяет; сохранённая карта всегда получает новое имя.\n\n"
+      "**Файлы.** Данные хранятся в папке data, результаты — в папке results "
+      "(своя подпапка для каждого вида, например results\\maps); файлы, оставленные "
+      "в самой папке проекта, тоже находятся. Программа никогда не изменяет и не "
+      "заменяет файлы; новый результат всегда получает новое имя.\n\n"
       "**Выход.** Кнопка «Выход» останавливает программу. Затем закройте вкладку браузера."),
   "btn_exit":     "⏹  Выход",
   "exit_help":    "Закрыть программу",
@@ -159,6 +349,7 @@ _T = {
     "beams": "Лучи", "n_points": "Точек в квадрате",
     "gap_min_icesat2_minus_amsr2": "Разница ICESat-2−AMSR2, мин",
     "gap_min_icesat2_minus_amsr3": "Разница ICESat-2−AMSR3, мин",
+    "amsr2_cover_pct": "Покрытие AMSR2, %", "amsr3_cover_pct": "Покрытие AMSR3, %",
   },
   "val": {"day (asc)": "день (восх.)", "night (desc)": "ночь (нисх.)",
           "partial scene: time estimate unreliable": "неполная сцена: оценка времени ненадёжна",

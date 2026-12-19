@@ -15,7 +15,7 @@ _T = {
                    "SFTP) use the internet. The rest only shows files already in the folder."),
   "tab_pairs":    "📡 AMSR2 / AMSR3 pairs",
   "tab_ice":      "🔦 ICESat-2 crossings",
-  "tab_map":      "🗺️ AMSR3 map",
+  "tab_map":      "🗺️ Map",
   "tab_get":      "⬇️ Download",
   "file":         "Results file",
   "no_files":     lambda pat: f"No file matching `{pat}` in the folder.",
@@ -48,10 +48,13 @@ _T = {
   "observed":     "observed",
   "predicted":    "predicted",
   # map
-  "map_help":     ("Brightness temperature at 23.8 and 36.42 GHz, V and H polarisation, "
-                   "from a local AMSR3 L1B file. Water is dark (cold), land is light (warm). "
-                   "Black line: shoreline. Orange dots: ICESat-2 track."),
-  "nc":           "AMSR3 L1B file",
+  "map_help":     ("Brightness temperature, V and H polarisation, from a local AMSR3 or AMSR2 "
+                   "L1B file. Water is dark (cold), land is light (warm). Black line: shoreline. "
+                   "Orange dots: ICESat-2 track. Grey: AMSR3 pixels left out because of radio "
+                   "interference."),
+  "nc":           lambda inst: f"{inst} L1B file",
+  "map_set":      "Channels",
+  "map_set_opt":  lambda fs: " / ".join(fs) + " GHz",
   "track":        "ICESat-2 track (ATL13 CSV from bathy_test.py)",
   "no_track":     "No track",
   "shore":        "Shoreline file",
@@ -64,6 +67,11 @@ _T = {
   "saved":        lambda name: f"Saved as `{name}` (an existing file is never replaced).",
   "map_of":       lambda name: f"Map from `{name}`",
   "redraw":       "The map was drawn in the other language. Click \"Draw map\" to redraw it.",
+  "depth_of":     lambda name: f"Depths along the ICESat-2 track `{name}`",
+  "depth_fail":   lambda e: f"The depth picture could not be drawn: {e}",
+  "dl_depth":     "⬇ Depth picture (PNG)",
+  "dl_depth_help": ("Downloads this picture through the browser (to its download folder). "
+                    "Nothing is written to the project folder."),
   "asc": "ascending", "desc": "descending",
   # download
   "get_help":     ("Finds the passes over the area in the chosen days and downloads only the area "
@@ -154,8 +162,11 @@ _T = {
       "from each file on the JAXA server and writes a small .nc file and one .txt file "
       "per frequency to the folder data\\amsr3_subsets. A pass is skipped if less of the area "
       "has data than you asked for.\n\n"
-      "**🗺️ AMSR3 map.** Choose an AMSR3 file, a track and the map area, then click "
-      "\"Draw map\". \"Save PNG\" writes the picture to the folder.\n\n"
+      "**🗺️ Map.** Choose the instrument (AMSR3 or AMSR2), the channels, a file, a track "
+      "and the map area, then click \"Draw map\". \"Save PNG\" writes the picture to the "
+      "folder results\\maps. With a track, a depth picture follows under the map: "
+      "photon density and ATL13 depths (red dots), or the ATL13 depths alone if the "
+      "track has no photons file; its button downloads it as a PNG.\n\n"
       "**Files.** Data are kept in the folder data, results in the folder results "
       "(one subfolder per kind, e.g. results\\maps); files left at the top of the "
       "project folder are found too. The program never changes or replaces a file; "
@@ -188,7 +199,7 @@ _T = {
                    "(каталог и SFTP). Остальное только показывает файлы из папки."),
   "tab_pairs":    "📡 Пары AMSR2 / AMSR3",
   "tab_ice":      "🔦 Пролёты ICESat-2",
-  "tab_map":      "🗺️ Карта AMSR3",
+  "tab_map":      "🗺️ Карта",
   "tab_get":      "⬇️ Загрузка",
   "file":         "Файл результатов",
   "no_files":     lambda pat: f"В папке нет файла `{pat}`.",
@@ -223,10 +234,13 @@ _T = {
   "observed":     "наблюдение",
   "predicted":    "прогноз",
   # map
-  "map_help":     ("Радиояркостная температура на 23,8 и 36,42 ГГц, поляризации V и H, "
-                   "из файла AMSR3 L1B в папке. Вода тёмная (холодная), суша светлая (тёплая). "
-                   "Чёрная линия — береговая линия. Оранжевые точки — трек ICESat-2."),
-  "nc":           "Файл AMSR3 L1B",
+  "map_help":     ("Радиояркостная температура, поляризации V и H, из файла AMSR3 или AMSR2 "
+                   "L1B в папке. Вода тёмная (холодная), суша светлая (тёплая). Чёрная линия — "
+                   "береговая линия. Оранжевые точки — трек ICESat-2. Серым — пиксели AMSR3, "
+                   "исключённые из-за радиопомех."),
+  "nc":           lambda inst: f"Файл {inst} L1B",
+  "map_set":      "Каналы",
+  "map_set_opt":  lambda fs: " / ".join(f.replace(".", ",") for f in fs) + " ГГц",
   "track":        "Трек ICESat-2 (CSV ATL13 из bathy_test.py)",
   "no_track":     "Без трека",
   "shore":        "Файл береговой линии",
@@ -239,6 +253,11 @@ _T = {
   "saved":        lambda name: f"Сохранено как `{name}` (существующий файл никогда не заменяется).",
   "map_of":       lambda name: f"Карта по файлу `{name}`",
   "redraw":       "Карта построена на другом языке. Нажмите «Построить карту», чтобы перестроить её.",
+  "depth_of":     lambda name: f"Глубины вдоль трека ICESat-2 `{name}`",
+  "depth_fail":   lambda e: f"Не удалось построить картинку глубин: {e}",
+  "dl_depth":     "⬇ Картинка глубин (PNG)",
+  "dl_depth_help": ("Загружает эту картинку через браузер (в его папку загрузок). "
+                    "В папку проекта ничего не записывается."),
   "asc": "восходящий", "desc": "нисходящий",
   # download
   "get_help":     ("Находит пролёты над районом в выбранные дни и загружает только район "
@@ -330,8 +349,11 @@ _T = {
       "«Загрузить район» читает из каждого файла на сервере JAXA только район и выбранные "
       "каналы и записывает небольшой файл .nc и по одному файлу .txt на частоту в папку "
       "data\\amsr3_subsets. Пролёт пропускается, если данных в районе меньше, чем задано.\n\n"
-      "**🗺️ Карта AMSR3.** Выберите файл AMSR3, трек и район карты, затем нажмите "
-      "«Построить карту». «Сохранить PNG» записывает картинку в папку.\n\n"
+      "**🗺️ Карта.** Выберите прибор (AMSR3 или AMSR2), каналы, файл, трек и район "
+      "карты, затем нажмите «Построить карту». «Сохранить PNG» записывает картинку в "
+      "папку results\\maps. Если выбран трек, под картой появляется картинка глубин: "
+      "плотность фотонов и глубины ATL13 (красные точки) или только глубины ATL13, если "
+      "у трека нет файла фотонов; её кнопка загружает её в формате PNG.\n\n"
       "**Файлы.** Данные хранятся в папке data, результаты — в папке results "
       "(своя подпапка для каждого вида, например results\\maps); файлы, оставленные "
       "в самой папке проекта, тоже находятся. Программа никогда не изменяет и не "

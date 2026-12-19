@@ -14,6 +14,7 @@ file that exists is never overwritten (_2, _3 ... are added to the name).
 import contextlib
 import datetime as dt
 import glob
+import io
 import os
 import re
 import time
@@ -22,11 +23,14 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
+import amsr2_map
 import amsr3_get
 import amsr3_map
 import coincidence
 import paths
+import track_depth
 from locales import _T
+from version import VERSION
 
 st.set_page_config(
     page_title="Coincidence",
@@ -144,6 +148,7 @@ with st.sidebar:
     _L = "ru" if _lang == "Русский" else "en"
     L = _T[_L]   # shorthand accessor
     st.markdown("---")
+    st.caption(f"Coincidence {VERSION}")
     st.caption(L["folder"](HERE))
     st.caption(L["offline"])
     st.markdown("---")
@@ -263,21 +268,42 @@ with tab_ice:
                            "amsr2_utc", "amsr3_utc", "gap_min_icesat2_minus_amsr2",
                            "gap_min_icesat2_minus_amsr3", "gap_min_amsr3_minus_amsr2"])
 
-# ─── AMSR3 map ────────────────────────────────────────────────────────────────
+# ─── Map (AMSR3 or AMSR2) ─────────────────────────────────────────────────────
+# instrument: file pattern, data folder, name pattern (date, time, A/D), map module, channel sets
+MAP_INST = [
+    ("AMSR3", "GGWAM3_*S1BTBB*.nc", "amsr3", r"GGWAM3_(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)([AD])",
+     amsr3_map, [amsr3_map.channel_set(s) for s in ("23-36", "6-10-89")]),
+    ("AMSR2", "GW1AM2_*L1SGBTBR*.h5", "amsr2", r"GW1AM2_(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)_\d{3}([AD])",
+     amsr2_map, [amsr2_map.SETS[s] for s in ("23-36", "6-10-89")]),
+]
+
+
+def _freqs(chans):
+    """Frequencies as shown in the picture, for the channel choice."""
+    return [c[1] if isinstance(c, tuple) else amsr2_map.LABEL.get(c, c) for c in chans]
+
+
 with tab_map:
     st.caption(L["map_help"])
-    ncs = files("GGWAM3_*S1BTBB*.nc", "amsr3")
+    c1, c2 = st.columns(2)
+    # both stored as integers, language-independent (same pattern as Lerma)
+    mi = c1.radio(L["get_inst"], [0, 1], horizontal=True, key="map_inst",
+                  format_func=lambda i: MAP_INST[i][0])
+    inst_name, pattern, kind, name_re, mod, sets = MAP_INST[mi]
+    si = c2.radio(L["map_set"], [0, 1], horizontal=True, key="map_set",
+                  format_func=lambda i: L["map_set_opt"](_freqs(sets[i])))
+    ncs = files(pattern, kind)
     if not ncs:
-        st.info(L["no_files"]("GGWAM3_*S1BTBB*.nc"))
+        st.info(L["no_files"](pattern))
     else:
         def nc_label(n):
-            m = re.search(r"GGWAM3_(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)([AD])", n)
+            m = re.search(name_re, n)
             if not m:
                 return n
-            y, mo, d, h, mi, ad = m.groups()
-            return f"{y}-{mo}-{d} {h}:{mi}, {L['asc' if ad == 'A' else 'desc']} — {n}"
+            y, mo, d, h, mi_, ad = m.groups()
+            return f"{y}-{mo}-{d} {h}:{mi_}, {L['asc' if ad == 'A' else 'desc']} — {n}"
 
-        nc = st.selectbox(L["nc"], ncs, format_func=nc_label, key="map_nc")
+        nc = st.selectbox(L["nc"](inst_name), ncs, format_func=nc_label, key=f"map_nc_{kind}")
         tracks = [""] + files("bathy_*_atl13.csv", "bathy")
         first = next((t for t in tracks if os.path.basename(t) == "bathy_20260618_1011_atl13.csv"), "")
         track = st.selectbox(L["track"], tracks, key="map_track", index=tracks.index(first),
@@ -297,17 +323,24 @@ with tab_map:
                 st.error(L["box_bad"])
             else:
                 with st.spinner(L["drawing"]):
-                    if "_map" in st.session_state:  # free the previous figure
-                        plt.close(st.session_state.pop("_map")[0])
+                    for k in ("_map", "_depth"):  # free the previous figures
+                        if k in st.session_state:
+                            plt.close(st.session_state.pop(k)[0])
                     try:
-                        fig, out = amsr3_map.draw_map(
+                        fig, out = mod.draw_map(
                             os.path.join(HERE, nc),
                             os.path.join(HERE, shore) if shore else "none",
                             os.path.join(HERE, track) if track else "none",
-                            [W, E, S, N], lang=_L)
+                            [W, E, S, N], lang=_L, channels=sets[si])
                         st.session_state["_map"] = (fig, out, nc, _L)
                     except SystemExit as e:  # the script stops with a message
                         st.error(str(e))
+                    if track and "_map" in st.session_state:  # depth picture of the same track
+                        try:
+                            dfig, dout = track_depth.draw_depth(os.path.join(HERE, track), lang=_L)
+                            st.session_state["_depth"] = (dfig, dout, track)
+                        except (SystemExit, ValueError, KeyError) as e:
+                            st.warning(L["depth_fail"](str(e)))
 
         if "_map" in st.session_state:
             fig, out, src, map_lang = st.session_state["_map"]
@@ -318,6 +351,19 @@ with tab_map:
             if st.button(L["save"], key="map_save"):
                 used = amsr3_map.save_png(fig, paths.new(out, "maps"))
                 st.success(L["saved"](os.path.relpath(used, HERE)))
+
+        if "_depth" in st.session_state:  # under the map, its own PNG (download as in Lerma)
+            dfig, dout, dsrc = st.session_state["_depth"]
+            st.markdown("---")
+            st.caption(L["depth_of"](dsrc))
+            st.pyplot(dfig, width="stretch")
+
+            def _depth_png():
+                buf = io.BytesIO()
+                dfig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
+                return buf.getvalue()
+            st.download_button(L["dl_depth"], data=_depth_png, file_name=dout, mime="image/png",
+                               key="dl_depth", on_click="ignore", help=L["dl_depth_help"])
 
 # ─── Download ─────────────────────────────────────────────────────────────────
 with tab_get:

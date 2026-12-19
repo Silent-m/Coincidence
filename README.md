@@ -15,6 +15,8 @@ Currently supported:
 
 Developed on Kara-Bogaz-Gol (41.3 N, 53.6 E), but not tied to any area.
 
+Version 0.1.0 (December 2026). Each version is also a git tag (`v0.1.0`).
+
 ## Scripts
 
 - **`coincidence.py`** — searches the G-Portal catalogue and pairs AMSR2 and
@@ -44,6 +46,10 @@ Developed on Kara-Bogaz-Gol (41.3 N, 53.6 E), but not tied to any area.
 - **`track_profile.py`** — brightness temperatures of AMSR2 and AMSR3 along
   an ICESat-2 track (nearest pixel every 1 km), with the water stretches from
   ATL13 and the shoreline. Writes a PNG and a CSV. Same `--set` and `--ten`.
+- **`track_depth.py`** — depth picture along an ICESat-2 track from the
+  `bathy_test.py` output: ATL03 photon density with the ATL13 depths, or the
+  ATL13 depths alone when the track has no photons file. Water/land borders
+  are marked.
 - **`ir_search.py`** — lists MODIS and VIIRS Level 2 infrared products (land
   and water temperature, water vapour) over a box and period, with times and
   sizes. Search only; nothing is downloaded.
@@ -53,6 +59,7 @@ Developed on Kara-Bogaz-Gol (41.3 N, 53.6 E), but not tied to any area.
 - **`gui.py`** (with `locales.py`) — a simple interface in English or Russian
   (see below).
 - **`paths.py`** — the folder layout used by all scripts (see below).
+- **`version.py`** — the version number shown in the interface.
 
 ## Installation
 
@@ -81,7 +88,7 @@ kept in subfolders:
 | `data/shoreline` | shoreline files |
 | `results/pairs` | AMSR2/AMSR3 pair lists |
 | `results/icesat2` | ICESat-2 crossings |
-| `results/bathy` | `bathy_test.py` output |
+| `results/bathy` | `bathy_test.py` and `track_depth.py` output |
 | `results/maps`, `results/profiles` | maps and track profiles |
 | `results/ir_passes` | `ir_search.py` lists |
 
@@ -113,8 +120,10 @@ The interface can be used from this computer only. Tabs:
 - **ICESat-2** — ICESat-2 crossings.
 - **Download** — AMSR3 area download over SFTP (as `amsr3_get.py`). The
   user name and key file are typed each time and never stored.
-- **Map** — AMSR3 map from a local file; "Save PNG" writes it to
-  `results/maps`.
+- **Map** — AMSR3 or AMSR2 map from a local file, with a choice of
+  channels; "Save PNG" writes it to `results/maps`. With an ICESat-2 track,
+  the depth picture of that track follows under the map; its button
+  downloads it through the browser (nothing is written to the folder).
 
 The language can be switched in the sidebar.
 
@@ -140,6 +149,7 @@ python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"
 python amsr3_map.py --nc GGWAM3_202510190831A033_S1BTBBGAZ01A26155.nc --lang ru
 python amsr2_map.py --h5 GW1AM2_202510190912_030A_L1SGBTBR_2220220.h5 --track none
 python track_profile.py --set 6-10-89
+python track_depth.py --track results/bathy/bathy_20250918_2311_atl13.csv
 python ir_search.py --start 2025-09-18 --ref "2025-09-18 22:31"
 python modis_map.py --lst VJ121.A2025261.2230.002.2025262134233.nc --sst 20250918223000-STAR-L2P_GHRSST-SSTsubskin-VIIRS_N20-ACSPO_V2.80-v02.0-fv01.0.nc
 ```

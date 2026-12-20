@@ -9,7 +9,8 @@ Currently supported:
 |---|---|---|---|
 | AMSR2 (microwave radiometer) | GCOM-W | JAXA G-Portal | L1B / L1R |
 | AMSR3 (microwave radiometer) | GOSAT-GW | JAXA G-Portal | L1B / L1R |
-| ATLAS (photon-counting lidar) | ICESat-2 | NASA Earthdata | ATL13, ATL03 |
+| GMI (microwave radiometer) | GPM Core Observatory | NASA Earthdata | 1BGMI, 1CGMI (search only so far) |
+| ATLAS (photon-counting lidar) | ICESat-2 | NASA Earthdata | ATL13, ATL03, ATL08 |
 | MODIS (infrared radiometer) | Aqua, Terra | NASA Earthdata | MxD11_L2, MxD07_L2, L2P |
 | VIIRS (infrared radiometer) | SNPP, NOAA-20, NOAA-21 | NASA Earthdata | VNP21 / VJ121 / VJ221, L2P |
 
@@ -30,12 +31,23 @@ Version 0.1.0 (December 2026). Each version is also a git tag (`v0.1.0`).
   whole files. Same area options; `--min-cover` is judged here from the real
   pixels. Writes one `.nc` per pass and one `.txt` per frequency.
   `--search-only` lists the passes without logging in.
+- **`gmi_search.py`** — lists GMI passes over an area (box or circle) from
+  NASA's catalogue, with the estimated time over the area, the direction and
+  the part of the area covered, and compares them with the AMSR2/AMSR3 pairs
+  of a pairs list. GPM's orbit is not sun-synchronous, so GMI passes at a
+  different hour each day. Search only; nothing is downloaded.
 - **`icesat2.py`** — finds ICESat-2 crossings of the point (ATL13 by default),
   matches them to the AMSR2/AMSR3 pairs, and predicts future crossings from
   the orbit repeat cycles. Reads only latitude, longitude and time remotely;
   files are never downloaded whole. Results are cached between runs.
 - **`bathy_test.py`** — for one ICESat-2 crossing, shows whether the lidar
   sees the bottom: ATL13 depth variables and an ATL03 photon height profile.
+- **`bathy_line.py`** — water depth and land heights along one ICESat-2
+  track, from shore to shore, from ATL03, ATL13 and ATL08 files already on
+  disk (no internet). Heights are taken above the geoid; the water surface is
+  measured from the photons. Five pictures (overview, water column, water
+  column with the usual water profile taken away, both shores, map with a
+  profile) and a CSV of land and bottom heights.
 - **`amsr3_map.py`** — draws a map of the area from a local AMSR3 L1B file
   (23.8 and 36.42 GHz, V and H) with the shoreline and, optionally, an
   ICESat-2 track. Reads only the part of the file over the area.
@@ -85,12 +97,15 @@ kept in subfolders:
 | `data/amsr2`, `data/amsr3` | AMSR2 and AMSR3 files |
 | `data/amsr3_subsets` | area subsets written by `amsr3_get.py` |
 | `data/modis`, `data/viirs` | infrared files |
+| `data/gmi` | GMI files |
 | `data/shoreline` | shoreline files |
+| `data/IceSat-2` | ICESat-2 files read by `bathy_line.py` |
 | `results/pairs` | AMSR2/AMSR3 pair lists |
 | `results/icesat2` | ICESat-2 crossings |
-| `results/bathy` | `bathy_test.py` and `track_depth.py` output |
+| `results/bathy` | `bathy_test.py`, `bathy_line.py` and `track_depth.py` output |
 | `results/maps`, `results/profiles` | maps and track profiles |
 | `results/ir_passes` | `ir_search.py` lists |
+| `results/gmi_passes` | `gmi_search.py` lists |
 
 A file name given without a folder is looked for as given, then in its
 subfolder, then at the top of the project folder, so older files left at the
@@ -143,9 +158,11 @@ The language can be switched in the sidebar.
 python coincidence.py --lat 41.3 --lon 53.6 --out pairs.csv
 python coincidence.py --box 52.3 55.2 40.2 42.7 --min-cover 90 --start 2025-09-01 --end 2025-10-31
 python icesat2.py --lat 41.3 --lon 53.6 --pairs pairs.csv --all-pairs
+python gmi_search.py --box 52.3 55.2 40.2 42.7 --start 2025-09-01 --end 2025-10-31 --pairs pairs.csv --all-pairs
 python amsr3_get.py --start 2025-09-18 --search-only
 python amsr3_get.py --start 2025-09-18 --user NAME --key "C:\keys\privatekey.key"
 python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"
+python bathy_line.py --lang ru
 python amsr3_map.py --nc GGWAM3_202510190831A033_S1BTBBGAZ01A26155.nc --lang ru
 python amsr2_map.py --h5 GW1AM2_202510190912_030A_L1SGBTBR_2220220.h5 --track none
 python track_profile.py --set 6-10-89
@@ -162,7 +179,7 @@ Each script lists its options with `--help`.
   scripts recreate them.
 - No script overwrites an existing result: if the name is taken, the new file
   gets `_2`, `_3` and so on.
-- ICESat-2 photon heights in `bathy_test.py` are not corrected for
-  refraction (true depth is about 0.75 × apparent depth). ATLAS also produces
-  known receiver echoes about 2.3 m and 4.2 m below strong water returns,
-  which can look like a bottom.
+- ICESat-2 photon heights in `bathy_test.py` and `bathy_line.py` are not
+  corrected for refraction (true depth is about 0.75 × apparent depth). ATLAS
+  also produces known receiver echoes about 2.3 m and 4.2 m below strong water
+  returns, which can look like a bottom.

@@ -18,6 +18,7 @@ FOLDERS = {
     "amsr3_subsets": "data/amsr3_subsets",
     "modis": "data/modis",
     "viirs": "data/viirs",
+    "gmi": "data/gmi",
     "shoreline": "data/shoreline",
     # results
     "pairs": "results/pairs",
@@ -26,6 +27,7 @@ FOLDERS = {
     "maps": "results/maps",
     "profiles": "results/profiles",
     "ir_passes": "results/ir_passes",
+    "gmi_passes": "results/gmi_passes",
 }
 
 

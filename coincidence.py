@@ -258,12 +258,11 @@ def _inside_on_sphere(p, vrings):
     return n % 2 == 1
 
 
-def outline_cover(feature, grid):
-    """Part of the area (0..1) inside the granule outline, or None if the record has
-    no usable outline. grid: result of make_grid. Outline edges are taken as great circles."""
+def inside_flags(rings, grid):
+    """For each test point of the grid (from make_grid): is it inside the outline (rings
+    [(lon, lat), ...])? None if there is no usable outline. Edges are taken as great circles."""
     centre, pts = grid
-    rings = outline_rings(feature)
-    if rings is None or not pts:
+    if not rings or not pts:
         return None
     fr = frame(centre)
     ylo, yhi = min(y for _, y in pts), max(y for _, y in pts)
@@ -280,19 +279,26 @@ def outline_cover(feature, grid):
                     edges.append((x1, y1, x2, y2))
     except ValueError:
         return None
-    hits = 0
+    flags = []
     for x, y in pts:                            # count outline crossings to the east
         inside = False
         for x1, y1, x2, y2 in edges:
             if (y1 > y) != (y2 > y) and x1 + (y - y1) * (x2 - x1) / (y2 - y1) > x:
                 inside = not inside
-        hits += inside
+        flags.append(inside)
     # On the flat map the point opposite the area is the whole outer rim. If the outline
     # contains that point (possible for areas near the poles), inside and outside swap.
     opp = tuple(-c for c in fr[0])
     if any(_dot(v, opp) > 0.866 for vs in vrings for v in vs) and _inside_on_sphere(opp, vrings):
-        hits = len(pts) - hits
-    return hits / len(pts)
+        flags = [not f for f in flags]
+    return flags
+
+
+def outline_cover(feature, grid):
+    """Part of the area (0..1) inside the granule outline, or None if the record has
+    no usable outline. grid: result of make_grid."""
+    flags = inside_flags(outline_rings(feature), grid)
+    return None if flags is None else sum(flags) / len(flags)
 
 
 # -------------------------------------------------------------- search

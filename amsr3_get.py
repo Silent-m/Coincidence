@@ -179,25 +179,10 @@ def find_passes(inst, area, start, end):
     bbox = "%.3f,%.3f,%.3f,%.3f" % (W, S, E, N)
     feats = []
     for t0, t1 in coincidence.month_chunks(start, end):
-        index = 1
-        while True:
-            try:
-                page = coincidence.get_json("/csw", {
-                    "service": "CSW", "version": "3.0.0", "request": "GetRecords",
-                    "outputFormat": "application/json", "datasetId": inst["dataset"],
-                    "bbox": bbox, "startTime": t0.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "endTime": t1.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "count": 100, "startIndex": index})
-            except SystemExit as e:              # get_json stops after its tries
-                raise GetError("catalogue", str(e)) from None
-            if not isinstance(page, dict):
-                raise GetError("catalogue", f"unexpected reply: {str(page)[:200]}")
-            got = page.get("features") or []
-            feats.extend(got)
-            matched = int((page.get("properties") or {}).get("numberOfRecordsMatched") or 0)
-            index += len(got)
-            if not got or index > matched:
-                break
+        try:
+            feats += coincidence.get_records(inst["dataset"], bbox, t0, t1)
+        except SystemExit as e:                  # no answer, or an unusable reply
+            raise GetError("catalogue", str(e)) from None
     passes = [p for p in coincidence.to_passes(feats, "AMSR3", area.centre[1])
               if start <= p["t"] < end]
     print(f"{len(passes)} passes over the area ({area.text()}), "
@@ -346,11 +331,11 @@ class Sftp:
             o, n = waiting.pop(rid)
             if typ == DATA:
                 got, = struct.unpack(">I", body[4:8])
-                if got > n or len(body) < 8 + got:
+                if not 0 < got <= n or len(body) < 8 + got:
                     raise ConnectionError("server sent more (or less) than asked for")
                 out[o - offset:o - offset + got] = body[8:8 + got]
                 self.nbytes += got
-                if 0 < got < n:                      # short reply: ask for the rest
+                if got < n:                          # short reply: ask for the rest
                     todo.insert(0, (o + got, n - got))
             elif typ == STATUS and self._status(body)[0] == EOF:
                 end = min(end, o)
@@ -378,28 +363,32 @@ def check_inputs(user, key):
     if key.lower().endswith(".ppk"):
         raise GetError("ppk_key", key)
     here = os.path.dirname(os.path.abspath(__file__))
-    if os.path.commonpath([here, os.path.abspath(key)]) == here:
+    try:
+        inside = os.path.commonpath([here, os.path.abspath(key)]) == here
+    except ValueError:                           # another drive: not inside
+        inside = False
+    if inside:
         print("WARNING: the key file is inside the project folder; keep it outside, "
               "so it can never reach GitHub.", flush=True)
 
 
 def check_host_key(host, port, expected):
-    """The server key in known_hosts must be the recorded one (ssh then refuses any other)."""
+    """Every ED25519 key of the server in known_hosts must be the recorded one (ssh then
+    refuses any other). If this cannot be checked, the run stops."""
     keygen = shutil.which("ssh-keygen")
     if not keygen:
-        print("note: ssh-keygen not found - the server key is checked by ssh only", flush=True)
-        return
+        raise GetError("host_nocheck", "ssh-keygen not found on PATH")
     name = host if port == 22 else f"[{host}]:{port}"
     try:
         r = subprocess.run([keygen, "-F", name, "-l"], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as e:
-        print(f"note: known_hosts not checked ({e})", flush=True)
-        return
-    found = re.findall(r"SHA256:[A-Za-z0-9+/=]+", r.stdout)
+        raise GetError("host_nocheck", f"{type(e).__name__}: {e}") from None
+    found = {fp for line in r.stdout.splitlines() if "ED25519" in line
+             for fp in re.findall(r"SHA256:[A-Za-z0-9+/=]+", line)}
     if not found:
-        raise GetError("host_unknown", f"no entry for {name} in known_hosts")
-    if expected not in found:
-        raise GetError("host_changed", f"known_hosts: {', '.join(found)}; recorded: {expected}")
+        raise GetError("host_unknown", f"no ED25519 key for {name} in known_hosts")
+    if found != {expected}:
+        raise GetError("host_changed", f"known_hosts: {', '.join(sorted(found))}; recorded: {expected}")
 
 
 def ssh_command(user, key, host=HOST, port=22, debug=False):
@@ -627,6 +616,8 @@ def read_pass(sftp, inst, p, area, chans, min_cover, max_mb):
                 sftp.close(handle)
         except Exception:
             pass
+    if not any(area.inside(lon, lat).any() for _, lat, lon, _, _ in data.values()):
+        return "no_pixel", "no pixel centre inside the area (very small area)"
     print("  valid data cover: " + ", ".join(f"{k} GHz {v:.0%}" for k, v in cover.items()))
     low = min(cover.values())
     if low * 100 < min_cover:

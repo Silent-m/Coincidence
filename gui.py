@@ -1,7 +1,8 @@
 """Coincidence — Streamlit interface (English / Russian).
 
 Run from the project folder:
-    python -m streamlit run gui.py
+    python -m streamlit run gui.py --server.port 8510 --server.address localhost
+(without --server.address localhost other computers could open it; it then refuses to work)
 
 Only the pair search (JAXA catalogue) and the Download tab (catalogue and SFTP)
 use the internet; the rest only reads files already in the folder. Files
@@ -15,6 +16,7 @@ import contextlib
 import datetime as dt
 import glob
 import io
+import math
 import os
 import re
 import time
@@ -27,6 +29,7 @@ import amsr2_map
 import amsr3_get
 import amsr3_map
 import coincidence
+import gmi_map
 import paths
 import track_depth
 from locales import _T
@@ -161,6 +164,12 @@ with st.sidebar:
         os._exit(0)    # stops the program (same as Lerma)
 
 
+# ─── This computer only ───────────────────────────────────────────────────────
+if st.get_option("server.address") not in ("localhost", "127.0.0.1", "::1"):
+    st.error(L["not_local"])
+    st.stop()
+
+
 # ─── Help window ──────────────────────────────────────────────────────────────
 @st.dialog(" ", width="large")
 def _help_dialog():
@@ -268,26 +277,31 @@ with tab_ice:
                            "amsr2_utc", "amsr3_utc", "gap_min_icesat2_minus_amsr2",
                            "gap_min_icesat2_minus_amsr3", "gap_min_amsr3_minus_amsr2"])
 
-# ─── Map (AMSR3 or AMSR2) ─────────────────────────────────────────────────────
+# ─── Map (AMSR3, AMSR2 or GMI) ────────────────────────────────────────────────
 # instrument: file pattern, data folder, name pattern (date, time, A/D), map module, channel sets
+# (a GMI file holds a whole orbit: its name gives the start of the orbit and no A/D)
 MAP_INST = [
     ("AMSR3", "GGWAM3_*S1BTBB*.nc", "amsr3", r"GGWAM3_(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)([AD])",
      amsr3_map, [amsr3_map.channel_set(s) for s in ("23-36", "6-10-89")]),
     ("AMSR2", "GW1AM2_*L1SGBTBR*.h5", "amsr2", r"GW1AM2_(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)_\d{3}([AD])",
      amsr2_map, [amsr2_map.SETS[s] for s in ("23-36", "6-10-89")]),
+    ("GMI", "1B.GPM.GMI.TB*.nc", "gmi", r"\.(\d{4})(\d\d)(\d\d)-S(\d\d)(\d\d)\d\d-E()",
+     gmi_map, [gmi_map.SETS[s] for s in ("23-36", "10-89")]),
 ]
 
 
 def _freqs(chans):
     """Frequencies as shown in the picture, for the channel choice."""
-    return [c[1] if isinstance(c, tuple) else amsr2_map.LABEL.get(c, c) for c in chans]
+    if isinstance(chans[0], str):                         # AMSR2: names only
+        return [amsr2_map.LABEL.get(c, c) for c in chans]
+    return [a if isinstance(b, dict) else b for a, b in chans]  # GMI: (GHz, channels), AMSR3: (code, GHz)
 
 
 with tab_map:
     st.caption(L["map_help"])
     c1, c2 = st.columns(2)
     # both stored as integers, language-independent (same pattern as Lerma)
-    mi = c1.radio(L["get_inst"], [0, 1], horizontal=True, key="map_inst",
+    mi = c1.radio(L["get_inst"], list(range(len(MAP_INST))), horizontal=True, key="map_inst",
                   format_func=lambda i: MAP_INST[i][0])
     inst_name, pattern, kind, name_re, mod, sets = MAP_INST[mi]
     si = c2.radio(L["map_set"], [0, 1], horizontal=True, key="map_set",
@@ -301,7 +315,8 @@ with tab_map:
             if not m:
                 return n
             y, mo, d, h, mi_, ad = m.groups()
-            return f"{y}-{mo}-{d} {h}:{mi_}, {L['asc' if ad == 'A' else 'desc']} — {n}"
+            way = L[{"A": "asc", "D": "desc"}.get(ad, "orbit_start")]
+            return f"{y}-{mo}-{d} {h}:{mi_}, {way} — {n}"
 
         nc = st.selectbox(L["nc"](inst_name), ncs, format_func=nc_label, key=f"map_nc_{kind}")
         tracks = [""] + files("bathy_*_atl13.csv", "bathy")
@@ -333,8 +348,14 @@ with tab_map:
                             os.path.join(HERE, track) if track else "none",
                             [W, E, S, N], lang=_L, channels=sets[si])
                         st.session_state["_map"] = (fig, out, nc, _L)
+                        st.session_state["_spans"] = amsr3_map.panels(fig)
+                        st.session_state["_map_n"] = st.session_state.get("_map_n", 0) + 1
                     except SystemExit as e:  # the script stops with a message
                         st.error(str(e))
+                    except (OSError, KeyError, ValueError, IndexError) as e:  # damaged or unexpected file
+                        st.error(L["map_fail"](nc))
+                        with st.expander(L["get_details"], expanded=False):
+                            st.code(f"{type(e).__name__}: {e}", language=None)
                     if track and "_map" in st.session_state:  # depth picture of the same track
                         try:
                             dfig, dout = track_depth.draw_depth(os.path.join(HERE, track), lang=_L)
@@ -347,6 +368,27 @@ with tab_map:
             st.caption(L["map_of"](src))
             if map_lang != _L:  # drawn before a language switch
                 st.info(L["redraw"])
+            # colour span of each panel; the file is not read again. A new map gets new
+            # sliders (number in the key), so it starts with its full span.
+            map_n = st.session_state["_map_n"]
+            spans = [(title, im, lo, hi, math.floor(lo), math.floor(hi) + 1, f"span_{map_n}_{k}")
+                     for k, (title, im, lo, hi) in enumerate(st.session_state["_spans"])]
+
+            def _full_span():
+                for *_, a, b, key in spans:
+                    st.session_state[key] = (float(a), float(b))
+
+            st.markdown(L["span"], help=L["span_help"])
+            sc = st.columns(2)
+            for title, im, lo, hi, a, b, key in spans:
+                st.session_state.setdefault(key, (float(a), float(b)))
+                col = sc[im.axes.get_subplotspec().colspan.start]  # V left, H right, as on the map
+                low, high = col.slider(title, float(a), float(b), step=0.5, format="%.1f", key=key)
+                if low < high:
+                    amsr3_map.set_span(im, low, high, lo, hi)
+                else:
+                    col.warning(L["span_bad"])
+            st.button(L["span_full"], key="span_full", on_click=_full_span)
             st.pyplot(fig, width="stretch")
             if st.button(L["save"], key="map_save"):
                 used = amsr3_map.save_png(fig, paths.new(out, "maps"))

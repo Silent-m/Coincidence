@@ -19,6 +19,8 @@ _T = {
   "tab_get":      "⬇️ Download",
   "file":         "Results file",
   "no_files":     lambda pat: f"No file matching `{pat}` in the folder.",
+  "not_local":    ("Stopped for safety: the interface was started so that other computers in the "
+                   "network can open it. Start it with start_coincidence.pyw or start_coincidence.bat."),
   # pairs
   "pairs_help":   ("Each row is one AMSR2 overpass and one AMSR3 overpass of the area "
                    "in the same direction (day or night). Gap = AMSR3 time minus AMSR2 time."),
@@ -48,10 +50,10 @@ _T = {
   "observed":     "observed",
   "predicted":    "predicted",
   # map
-  "map_help":     ("Brightness temperature, V and H polarisation, from a local AMSR3 or AMSR2 "
-                   "L1B file. Water is dark (cold), land is light (warm). Black line: shoreline. "
-                   "Orange dots: ICESat-2 track. Grey: AMSR3 pixels left out because of radio "
-                   "interference."),
+  "map_help":     ("Brightness temperature, V and H polarisation, from a local AMSR3, AMSR2 "
+                   "or GMI L1B file. Violet is cold (water), red is warm (land). Black line: shoreline. "
+                   "White dots: ICESat-2 track. Grey: AMSR3 pixels left out because of radio "
+                   "interference. GMI has no H channel at 23.8 GHz."),
   "nc":           lambda inst: f"{inst} L1B file",
   "map_set":      "Channels",
   "map_set_opt":  lambda fs: " / ".join(fs) + " GHz",
@@ -66,13 +68,20 @@ _T = {
   "save":         "💾 Save PNG to the folder",
   "saved":        lambda name: f"Saved as `{name}` (an existing file is never replaced).",
   "map_of":       lambda name: f"Map from `{name}`",
+  "map_fail":     lambda name: f"The map could not be drawn: `{name}` is damaged or not the expected kind of file.",
+  "span":         "Colour span, K",
+  "span_help":    ("Violet = left handle, red = right handle. Move them closer together to see "
+                   "small differences. Pixels outside the span keep the end colour. The saved "
+                   "PNG has the same colours."),
+  "span_full":    "Full span",
+  "span_bad":     "Move the two handles apart.",
   "redraw":       "The map was drawn in the other language. Click \"Draw map\" to redraw it.",
   "depth_of":     lambda name: f"Depths along the ICESat-2 track `{name}`",
   "depth_fail":   lambda e: f"The depth picture could not be drawn: {e}",
   "dl_depth":     "⬇ Depth picture (PNG)",
   "dl_depth_help": ("Downloads this picture through the browser (to its download folder). "
                     "Nothing is written to the project folder."),
-  "asc": "ascending", "desc": "descending",
+  "asc": "ascending", "desc": "descending", "orbit_start": "start of the orbit",
   # download
   "get_help":     ("Finds the passes over the area in the chosen days and downloads only the area "
                    "and the chosen channels: a small .nc file and one .txt file per frequency. "
@@ -105,11 +114,11 @@ _T = {
   "get_running":  "Downloading…",
   "get_cols":     {"time": "Time over the area (UTC)", "pass": "Pass", "file": "File"},
   "get_why":      lambda kind: {
-      "catalogue":    "The JAXA catalogue did not answer. Try again later.",
+      "catalogue":    "The JAXA catalogue did not answer, or its answer could not be used. Try again later.",
       "no_ssh":       ("The ssh program was not found. In Windows: Settings → System → Optional "
                        "features → add \"OpenSSH Client\"."),
       "bad_user":     "The user name may contain only Latin letters, digits and . _ - @",
-      "no_key":       "The key file was not found. Give the full path, e.g. D:\\Soft\\privatekey.key",
+      "no_key":       "The key file was not found. Give the full path, e.g. C:\\keys\\privatekey.key",
       "ppk_key":      "This is a PuTTY key (.ppk). Use the OpenSSH key file (privatekey.key).",
       "key_open":     ("ssh refuses the key because other users can read it. Fix it once in "
                        "PowerShell: icacls \"KEY FILE\" /inheritance:r /grant:r "
@@ -121,6 +130,8 @@ _T = {
       "host_unknown": ("This computer does not know the JAXA server key yet. Connect once with "
                        "plain sftp, check that the key is SHA256:R4U9CMPo2RaB0ODvAxxUoyzVB7Fc0O3cPJIUclSp+rw, "
                        "answer yes, type bye, then try again."),
+      "host_nocheck": ("The JAXA server key could not be checked (program ssh-keygen, part of the "
+                       "OpenSSH Client of Windows). Nothing was downloaded."),
       "host_changed": ("STOPPED FOR SAFETY: the JAXA server key is not the recorded one "
                        "(SHA256:R4U9…+rw). Nothing was downloaded. Do not continue until JAXA "
                        "confirms a key change."),
@@ -203,6 +214,8 @@ _T = {
   "tab_get":      "⬇️ Загрузка",
   "file":         "Файл результатов",
   "no_files":     lambda pat: f"В папке нет файла `{pat}`.",
+  "not_local":    ("Остановлено для безопасности: интерфейс запущен так, что его могут открыть другие "
+                   "компьютеры сети. Запустите start_coincidence.pyw или start_coincidence.bat."),
   # pairs
   "pairs_help":   ("Каждая строка — один пролёт AMSR2 и один пролёт AMSR3 над районом "
                    "в одном направлении (день или ночь). Разница = время AMSR3 минус время AMSR2."),
@@ -234,10 +247,10 @@ _T = {
   "observed":     "наблюдение",
   "predicted":    "прогноз",
   # map
-  "map_help":     ("Радиояркостная температура, поляризации V и H, из файла AMSR3 или AMSR2 "
-                   "L1B в папке. Вода тёмная (холодная), суша светлая (тёплая). Чёрная линия — "
-                   "береговая линия. Оранжевые точки — трек ICESat-2. Серым — пиксели AMSR3, "
-                   "исключённые из-за радиопомех."),
+  "map_help":     ("Радиояркостная температура, поляризации V и H, из файла AMSR3, AMSR2 или "
+                   "GMI L1B в папке. Фиолетовый — холодно (вода), красный — тепло (суша). Чёрная линия — "
+                   "береговая линия. Белые точки — трек ICESat-2. Серым — пиксели AMSR3, "
+                   "исключённые из-за радиопомех. У GMI нет канала H на 23,8 ГГц."),
   "nc":           lambda inst: f"Файл {inst} L1B",
   "map_set":      "Каналы",
   "map_set_opt":  lambda fs: " / ".join(f.replace(".", ",") for f in fs) + " ГГц",
@@ -252,13 +265,20 @@ _T = {
   "save":         "💾 Сохранить PNG в папку",
   "saved":        lambda name: f"Сохранено как `{name}` (существующий файл никогда не заменяется).",
   "map_of":       lambda name: f"Карта по файлу `{name}`",
+  "map_fail":     lambda name: f"Не удалось построить карту: файл `{name}` повреждён или другого вида.",
+  "span":         "Диапазон цветов, К",
+  "span_help":    ("Фиолетовый — левый ползунок, красный — правый. Сдвиньте их ближе, чтобы увидеть "
+                   "малые различия. Пиксели вне диапазона получают крайний цвет. В сохранённом "
+                   "PNG те же цвета."),
+  "span_full":    "Весь диапазон",
+  "span_bad":     "Раздвиньте ползунки.",
   "redraw":       "Карта построена на другом языке. Нажмите «Построить карту», чтобы перестроить её.",
   "depth_of":     lambda name: f"Глубины вдоль трека ICESat-2 `{name}`",
   "depth_fail":   lambda e: f"Не удалось построить картинку глубин: {e}",
   "dl_depth":     "⬇ Картинка глубин (PNG)",
   "dl_depth_help": ("Загружает эту картинку через браузер (в его папку загрузок). "
                     "В папку проекта ничего не записывается."),
-  "asc": "восходящий", "desc": "нисходящий",
+  "asc": "восходящий", "desc": "нисходящий", "orbit_start": "начало витка",
   # download
   "get_help":     ("Находит пролёты над районом в выбранные дни и загружает только район "
                    "и выбранные каналы: небольшой файл .nc и по одному файлу .txt на частоту. "
@@ -291,11 +311,11 @@ _T = {
   "get_running":  "Загрузка…",
   "get_cols":     {"time": "Время над районом (UTC)", "pass": "Пролёт", "file": "Файл"},
   "get_why":      lambda kind: {
-      "catalogue":    "Каталог JAXA не ответил. Попробуйте позже.",
+      "catalogue":    "Каталог JAXA не ответил, или его ответ нельзя использовать. Попробуйте позже.",
       "no_ssh":       ("Программа ssh не найдена. В Windows: Параметры → Система → Дополнительные "
                        "компоненты → добавить «Клиент OpenSSH»."),
       "bad_user":     "Имя пользователя может содержать только латинские буквы, цифры и . _ - @",
-      "no_key":       "Файл ключа не найден. Укажите полный путь, например D:\\Soft\\privatekey.key",
+      "no_key":       "Файл ключа не найден. Укажите полный путь, например C:\\keys\\privatekey.key",
       "ppk_key":      "Это ключ PuTTY (.ppk). Укажите ключ в формате OpenSSH (privatekey.key).",
       "key_open":     ("ssh не принимает ключ, потому что его могут читать другие пользователи. "
                        "Исправить один раз в PowerShell: icacls \"ФАЙЛ КЛЮЧА\" /inheritance:r "
@@ -308,6 +328,8 @@ _T = {
                        "обычной командой sftp, проверьте, что ключ — "
                        "SHA256:R4U9CMPo2RaB0ODvAxxUoyzVB7Fc0O3cPJIUclSp+rw, ответьте yes, "
                        "введите bye и повторите."),
+      "host_nocheck": ("Не удалось проверить ключ сервера JAXA (программа ssh-keygen из состава "
+                       "клиента OpenSSH в Windows). Ничего не загружено."),
       "host_changed": ("ОСТАНОВЛЕНО ДЛЯ БЕЗОПАСНОСТИ: ключ сервера JAXA не совпадает с записанным "
                        "(SHA256:R4U9…+rw). Ничего не загружено. Не продолжайте, пока JAXA не "
                        "подтвердит смену ключа."),

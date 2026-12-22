@@ -182,11 +182,19 @@ def free_name(path):
 
 
 def load_cache():
+    """Crossings already read; {} only if there is no cache file yet. A file that is there
+    but cannot be read stops the run: going on would replace it with an empty one."""
     try:
         with open(CACHE, encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
+            cache = json.load(fh)
+        if not isinstance(cache, dict):
+            raise ValueError("not a cache file")
+        return cache
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as exc:
+        sys.exit(f"The cache file cannot be read ({type(exc).__name__}: {exc}):\n  {CACHE}\n"
+                 "Close the program that uses it and try again. If it is damaged, rename it.")
 
 
 def save_cache(cache):

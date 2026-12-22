@@ -26,6 +26,7 @@ import re
 from datetime import datetime
 
 import h5py
+import matplotlib.patheffects as pe
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -40,7 +41,9 @@ CHANNELS = SETS["23-36"]
 TEN = {"10.25": ("10u", "10.25"), "10.65": ("10", "10.65")}
 POLS = ["V", "H"]
 SHORE_COLOR = "black"
-TRACK_COLOR = "#e8590c"
+TRACK_COLOR = "white"   # with a black edge, so that it shows on every colour of the scale
+TRACK_EDGE = [pe.Stroke(linewidth=2.0, foreground="black"), pe.Normal()]
+CMAP = "rainbow"        # violet = cold, red = warm
 RFI_COLOR = "#adb5bd"  # pixels left out because of radio interference
 
 # Text inside the picture, English and Russian (console messages stay English)
@@ -56,7 +59,7 @@ TEXT = {
         "lon": "Longitude, °E",
         "lat": "Latitude, °N",
         "area": "Kara-Bogaz-Gol",
-        "note": "Water is radiometrically cold (dark), land is warm (light)",
+        "note": "Violet = cold (water), red = warm (land)",
         "rfi": "Radio interference (left out)",
     },
     "ru": {
@@ -70,7 +73,7 @@ TEXT = {
         "lon": "Долгота, ° в. д.",
         "lat": "Широта, ° с. ш.",
         "area": "Кара-Богаз-Гол",
-        "note": "Вода радиометрически холодная (тёмная), суша тёплая (светлая)",
+        "note": "Фиолетовый — холодно (вода), красный — тепло (суша)",
         "rfi": "Радиопомехи (исключены)",
     },
 }
@@ -235,8 +238,8 @@ def draw_map(nc, shore_path, track_path, box, lang="en", channels=None):
         else:
             print(f"Track file {track_path} not found - map drawn without it")
 
-    cmap = plt.get_cmap("Blues_r").copy()
-    cmap.set_bad(RFI_COLOR)  # missing pixels (radio interference) grey, not white like land
+    cmap = plt.get_cmap(CMAP).copy()
+    cmap.set_bad(RFI_COLOR)  # missing pixels (radio interference) grey
     fig, axes = plt.subplots(len(channels), 2, figsize=(11, 4.75 * len(channels)),
                              constrained_layout=True, squeeze=False)
     for i, (ch, freq) in enumerate(channels):
@@ -255,7 +258,8 @@ def draw_map(nc, shore_path, track_path, box, lang="en", channels=None):
             if shore is not None:
                 ax.plot(*shore, color=SHORE_COLOR, lw=1.0, label=T["shore"])
             if track is not None:
-                ax.plot(*track, ".", color=TRACK_COLOR, ms=1.5, label=track_label(track_path, T))
+                ax.plot(*track, ".", color=TRACK_COLOR, ms=1.5, path_effects=TRACK_EDGE,
+                        label=track_label(track_path, T))
             ax.set_xlim(W, E)
             ax.set_ylim(S, N)
             ax.set_aspect(1 / np.cos(np.radians((S + N) / 2)))
@@ -280,6 +284,23 @@ def draw_map(nc, shore_path, track_path, box, lang="en", channels=None):
     out = (f"amsr3_{when.strftime('%Y%m%d_%H%M')}_{m.group(2)}{tag}.png" if when and m
            else f"amsr3_map{tag}.png")
     return fig, out
+
+
+def panels(fig):
+    """The map panels of a figure from draw_map: list of (title, image, lowest, highest), K."""
+    return [(ax.get_title(), im, *im.get_clim()) for ax in fig.axes for im in ax.collections
+            if im.colorbar is not None and im.get_clim()[0] is not None]
+
+
+def set_span(im, low, high, lowest, highest):
+    """Spread the colours of one panel over low..high, K. Values outside keep the end colour;
+    the colour bar then gets a pointed end on that side."""
+    extend = {(False, False): "neither", (True, False): "min",
+              (False, True): "max", (True, True): "both"}[lowest < low, highest > high]
+    label = im.colorbar.ax.get_ylabel()
+    im.colorbar.remove()  # the pointed ends can only be chosen for a new colour bar
+    im.set_clim(low, high)
+    im.figure.colorbar(im, ax=im.axes, shrink=0.85, label=label, extend=extend)
 
 
 def save_png(fig, out):

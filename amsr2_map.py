@@ -31,15 +31,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import paths
-from amsr3_map import TEXT, read_shore, read_track, save_png, track_label
+from amsr3_map import (CMAP, SHORE_COLOR, TEXT, TRACK_COLOR, TRACK_EDGE, read_shore, read_track,
+                       save_png, track_label)
 
 # channel sets, GHz as in the AMSR2 variable names (10.7 = the 10.65 GHz channel)
 SETS = {"23-36": ["23.8", "36.5"], "6-10-89": ["6.9", "10.7", "89.0"]}
 CHANNELS = SETS["23-36"]
 LABEL = {"10.7": "10.65"}  # frequency shown in the picture
 POLS = ["V", "H"]
-SHORE_COLOR = "black"
-TRACK_COLOR = "#e8590c"
 LAT89A = "Latitude of Observation Point for 89A"
 LON89A = "Longitude of Observation Point for 89A"
 LEAP_SINCE_1993 = 10  # leap seconds between 1993-01-01 and 2017-2026 ("Scan Time" is TAI93)
@@ -192,15 +191,16 @@ def draw_map(h5, shore_path, track_path, box, lang="en", channels=None):
             in_map = (lon >= W) & (lon <= E) & (lat >= S) & (lat <= N) & np.isfinite(tb)
             vmin, vmax = (np.nanmin(tb[in_map]), np.nanmax(tb[in_map])) if in_map.any() else (None, None)
             if np.isfinite(lon).all() and np.isfinite(lat).all():
-                im = ax.pcolormesh(lon, lat, tb, shading="nearest", cmap="Blues_r", vmin=vmin, vmax=vmax)
+                im = ax.pcolormesh(lon, lat, tb, shading="nearest", cmap=CMAP, vmin=vmin, vmax=vmax)
             else:
                 ok = np.isfinite(lon) & np.isfinite(lat)
-                im = ax.scatter(lon[ok], lat[ok], c=tb[ok], s=40, marker="s", cmap="Blues_r", vmin=vmin, vmax=vmax)
+                im = ax.scatter(lon[ok], lat[ok], c=tb[ok], s=40, marker="s", cmap=CMAP, vmin=vmin, vmax=vmax)
             fig.colorbar(im, ax=ax, shrink=0.85, label=T["cbar"])
             if shore is not None:
                 ax.plot(*shore, color=SHORE_COLOR, lw=1.0, label=T["shore"])
             if track is not None:
-                ax.plot(*track, ".", color=TRACK_COLOR, ms=1.5, label=track_label(track_path, T))
+                ax.plot(*track, ".", color=TRACK_COLOR, ms=1.5, path_effects=TRACK_EDGE,
+                        label=track_label(track_path, T))
             ax.set_xlim(W, E)
             ax.set_ylim(S, N)
             ax.set_aspect(1 / np.cos(np.radians((S + N) / 2)))

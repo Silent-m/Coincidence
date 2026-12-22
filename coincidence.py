@@ -32,6 +32,7 @@ import argparse
 import csv
 import gzip
 import http.client
+import io
 import json
 import math
 import os
@@ -55,10 +56,25 @@ PAIR_WINDOW_MIN = 100.0         # same-direction passes farther apart are not a 
 RECEIVED = 0                    # bytes received from the catalogue in this run
 KM = 111.32                     # km per degree of latitude
 R_EARTH = 6371.0                # km
+MAX_REPLY = 50_000_000          # largest catalogue reply accepted, bytes (after unpacking)
+MAX_PAGES = 100                 # most pages of 100 records asked for one month
 GRID_POINTS = 900               # about this many test points over the area for coverage
 
 
 # ----------------------------------------------------------------- HTTP
+
+class _SameHost(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to https on the catalogue's own host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = urllib.parse.urlsplit(newurl)
+        if new.scheme != "https" or new.hostname != urllib.parse.urlsplit(BASE).hostname:
+            sys.exit(f"G-Portal catalogue: redirect to another address refused\n  {newurl[:300]}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_SameHost)
+
 
 def get_json(path, params=None, tries=4):
     global RECEIVED
@@ -69,11 +85,13 @@ def get_json(path, params=None, tries=4):
                                                "Accept-Encoding": "gzip"})   # less traffic
     for attempt in range(1, tries + 1):
         try:
-            with urllib.request.urlopen(req, timeout=120) as resp:
-                raw = resp.read()
+            with _opener.open(req, timeout=120) as resp:
+                raw = resp.read(MAX_REPLY + 1)
                 RECEIVED += len(raw)
                 if resp.headers.get("Content-Encoding", "").lower() == "gzip":
-                    raw = gzip.decompress(raw)
+                    raw = gzip.GzipFile(fileobj=io.BytesIO(raw)).read(MAX_REPLY + 1)
+                if len(raw) > MAX_REPLY:
+                    sys.exit(f"G-Portal catalogue: reply larger than {MAX_REPLY / 1e6:g} MB\n  {url}")
                 return json.loads(raw.decode("utf-8"))
         except (OSError, http.client.HTTPException, ValueError,
                 EOFError, zlib.error) as exc:      # network, broken reply, bad JSON
@@ -316,27 +334,39 @@ def month_chunks(start, end):
         t = min(nxt, end)
 
 
+def get_records(dataset_id, bbox, t0, t1):
+    """All catalogue records of a dataset in one period. Stops (SystemExit) if the
+    catalogue fails or its reply makes no sense."""
+    feats, index = [], 1
+    for _ in range(MAX_PAGES):
+        page = get_json("/csw", {
+            "service": "CSW", "version": "3.0.0", "request": "GetRecords",
+            "outputFormat": "application/json",
+            "datasetId": dataset_id, "bbox": bbox,
+            "startTime": t0.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "endTime": t1.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "count": 100, "startIndex": index})
+        try:
+            got = page.get("features") or []
+            matched = int((page.get("properties") or {}).get("numberOfRecordsMatched") or 0)
+            if not all(isinstance(f, dict) for f in got):
+                raise TypeError("a record is not an object")
+        except (AttributeError, TypeError, ValueError) as exc:
+            sys.exit(f"G-Portal catalogue: unexpected reply ({exc}): {str(page)[:200]}")
+        feats.extend(got)
+        index += len(got)
+        if not got or index > matched:
+            return feats
+    sys.exit(f"G-Portal catalogue: more than {MAX_PAGES} pages for one month - stopped")
+
+
 def search(dataset_id, box, start, end, label):
     """All granules of a dataset whose footprint touches the box (W, E, S, N)."""
     W, E, S, N = box
     bbox = "%.3f,%.3f,%.3f,%.3f" % (W, S, E, N)
     feats = []
     for t0, t1 in month_chunks(start, end):
-        index = 1
-        while True:
-            page = get_json("/csw", {
-                "service": "CSW", "version": "3.0.0", "request": "GetRecords",
-                "outputFormat": "application/json",
-                "datasetId": dataset_id, "bbox": bbox,
-                "startTime": t0.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "endTime": t1.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "count": 100, "startIndex": index})
-            got = page.get("features") or []
-            feats.extend(got)
-            matched = int((page.get("properties") or {}).get("numberOfRecordsMatched") or 0)
-            index += len(got)
-            if not got or index > matched:
-                break
+        feats += get_records(dataset_id, bbox, t0, t1)
         print(f"  {label} {t0:%Y-%m}: {len(feats)} granules so far", flush=True)
     return feats
 

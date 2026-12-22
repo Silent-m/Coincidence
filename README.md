@@ -9,7 +9,7 @@ Currently supported:
 |---|---|---|---|
 | AMSR2 (microwave radiometer) | GCOM-W | JAXA G-Portal | L1B / L1R |
 | AMSR3 (microwave radiometer) | GOSAT-GW | JAXA G-Portal | L1B / L1R |
-| GMI (microwave radiometer) | GPM Core Observatory | NASA Earthdata | 1BGMI, 1CGMI (search only so far) |
+| GMI (microwave radiometer) | GPM Core Observatory | NASA Earthdata | 1BGMI (search and map), 1CGMI (search) |
 | ATLAS (photon-counting lidar) | ICESat-2 | NASA Earthdata | ATL13, ATL03, ATL08 |
 | MODIS (infrared radiometer) | Aqua, Terra | NASA Earthdata | MxD11_L2, MxD07_L2, L2P |
 | VIIRS (infrared radiometer) | SNPP, NOAA-20, NOAA-21 | NASA Earthdata | VNP21 / VJ121 / VJ221, L2P |
@@ -55,6 +55,9 @@ Version 0.1.0 (December 2026). Each version is also a git tag (`v0.1.0`).
   Pixels flagged as radio interference are left out (grey).
 - **`amsr2_map.py`** — the same map from a local AMSR2 L1B file
   (23.8 and 36.5 GHz, V and H; `--set 6-10-89` for 6.9, 10.65 and 89 GHz).
+- **`gmi_map.py`** — the same map from a local GMI L1B file, version 08
+  (23.8 V, 36.64 V and H; `--set 10-89` for 10.65 and 89 GHz). GMI has no H
+  channel at 23.8 GHz.
 - **`track_profile.py`** — brightness temperatures of AMSR2 and AMSR3 along
   an ICESat-2 track (nearest pixel every 1 km), with the water stretches from
   ATL13 and the shoreline. Writes a PNG and a CSV. Same `--set` and `--ten`.
@@ -135,8 +138,10 @@ The interface can be used from this computer only. Tabs:
 - **ICESat-2** — ICESat-2 crossings.
 - **Download** — AMSR3 area download over SFTP (as `amsr3_get.py`). The
   user name and key file are typed each time and never stored.
-- **Map** — AMSR3 or AMSR2 map from a local file, with a choice of
-  channels; "Save PNG" writes it to `results/maps`. With an ICESat-2 track,
+- **Map** — AMSR3, AMSR2 or GMI map from a local file, with a choice of
+  channels. The colours go from violet (cold) to red (warm); two handles per
+  panel set the lowest and highest temperature of the colours. "Save PNG"
+  writes the map to `results/maps`. With an ICESat-2 track,
   the depth picture of that track follows under the map; its button
   downloads it through the browser (nothing is written to the folder).
 
@@ -165,6 +170,7 @@ python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"
 python bathy_line.py --lang ru
 python amsr3_map.py --nc GGWAM3_202510190831A033_S1BTBBGAZ01A26155.nc --lang ru
 python amsr2_map.py --h5 GW1AM2_202510190912_030A_L1SGBTBR_2220220.h5 --track none
+python gmi_map.py --nc 1B.GPM.GMI.TB2021.20251018-S214222-E231535.066058.V08A.nc --set 10-89
 python track_profile.py --set 6-10-89
 python track_depth.py --track results/bathy/bathy_20250918_2311_atl13.csv
 python ir_search.py --start 2025-09-18 --ref "2025-09-18 22:31"

@@ -43,6 +43,7 @@ POLS = ["V", "H"]
 SHORE_COLOR = "black"
 TRACK_COLOR = "white"   # with a black edge, so that it shows on every colour of the scale
 TRACK_EDGE = [pe.Stroke(linewidth=2.0, foreground="black"), pe.Normal()]
+TRACK_STEP = 0.001      # degrees (about 100 m), much smaller than a dot on the map
 CMAP = "rainbow"        # violet = cold, red = warm
 RFI_COLOR = "#adb5bd"  # pixels left out because of radio interference
 
@@ -179,13 +180,20 @@ def read_shore(path):
 
 
 def read_track(path):
+    """Track points for the map. Points closer together than TRACK_STEP look like one dot,
+    so only one of them is kept: tens of thousands of dots make the drawing very slow."""
     import csv
     lat, lon = [], []
+    seen = set()
     with open(path, encoding="utf-8-sig", newline="") as fh:
         for row in csv.DictReader(fh):
             if row.get("lat") and row.get("lon"):
-                lat.append(float(row["lat"]))
-                lon.append(float(row["lon"]))
+                y, x = float(row["lat"]), float(row["lon"])
+                cell = (round(y / TRACK_STEP), round(x / TRACK_STEP))
+                if cell not in seen:
+                    seen.add(cell)
+                    lat.append(y)
+                    lon.append(x)
     return np.array(lon), np.array(lat)
 
 

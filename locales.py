@@ -57,7 +57,7 @@ _T = {
   "nc":           lambda inst: f"{inst} L1B file",
   "map_set":      "Channels",
   "map_set_opt":  lambda fs: " / ".join(fs) + " GHz",
-  "track":        "ICESat-2 track (ATL13 CSV from bathy_test.py)",
+  "track":        "ICESat-2 track to show on the map",
   "no_track":     "No track",
   "shore":        "Shoreline file",
   "box":          "Map area, degrees",
@@ -163,17 +163,20 @@ _T = {
       "**📡 AMSR2 / AMSR3 pairs.** \"New search for pairs\" asks the JAXA catalogue for "
       "the passes over an area (rectangle or circle) in the chosen days and writes a new "
       "pairs file; a pass is left out if less of the area lies inside it than you asked "
-      "for. The tab also shows the files written by `coincidence.py`. Use the slider "
-      "to choose the time gap, and the buttons to choose day or night passes.\n\n"
-      "**🔦 ICESat-2 crossings.** The ICESat-2 crossings found by `icesat2.py`, "
-      "with the nearest AMSR2/AMSR3 pair. \"Predicted\" rows are forecasts.\n\n"
+      "for. To see the result of an earlier search again, choose it in the list "
+      "\"Results file\". Use the slider to choose the time gap, and the buttons to choose "
+      "day or night passes.\n\n"
+      "**🔦 ICESat-2 crossings.** Shows when ICESat-2 passed over the area and which "
+      "AMSR2/AMSR3 pair was nearest in time. \"Predicted\" rows are future passes, "
+      "calculated from the orbit. This tab only shows saved results; a new search cannot be "
+      "started here yet.\n\n"
       "**⬇️ Download.** Choose the instrument, the days, the area (rectangle or circle), "
       "the smallest covered part of the area and the channels. \"Search passes\" lists "
       "the passes; \"Download the area\" reads only the area and the chosen channels "
       "from each file on the JAXA server and writes a small .nc file and one .txt file "
       "per frequency to the folder data\\amsr3_subsets. A pass is skipped if less of the area "
       "has data than you asked for.\n\n"
-      "**🗺️ Map.** Choose the instrument (AMSR3 or AMSR2), the channels, a file, a track "
+      "**🗺️ Map.** Choose the instrument (AMSR3, AMSR2 or GMI), the channels, a file, a track "
       "and the map area, then click \"Draw map\". \"Save PNG\" writes the picture to the "
       "folder results\\maps. With a track, a depth picture follows under the map: "
       "photon density and ATL13 depths (red dots), or the ATL13 depths alone if the "
@@ -254,7 +257,7 @@ _T = {
   "nc":           lambda inst: f"Файл {inst} L1B",
   "map_set":      "Каналы",
   "map_set_opt":  lambda fs: " / ".join(f.replace(".", ",") for f in fs) + " ГГц",
-  "track":        "Трек ICESat-2 (CSV ATL13 из bathy_test.py)",
+  "track":        "Трек ICESat-2 на карте",
   "no_track":     "Без трека",
   "shore":        "Файл береговой линии",
   "box":          "Район карты, градусы",
@@ -362,16 +365,19 @@ _T = {
       "**📡 Пары AMSR2 / AMSR3.** «Новый поиск пар» запрашивает в каталоге JAXA пролёты "
       "над районом (прямоугольник или круг) в выбранные дни и записывает новый файл пар; "
       "пролёт не учитывается, если в него попадает меньшая часть района, чем задано. "
-      "Вкладка показывает и файлы, записанные `coincidence.py`. Ползунок задаёт "
-      "разницу во времени, кнопки — дневные или ночные пролёты.\n\n"
-      "**🔦 Пролёты ICESat-2.** Пролёты ICESat-2, найденные `icesat2.py`, "
-      "с ближайшей парой AMSR2/AMSR3. Строки «прогноз» — это прогноз.\n\n"
+      "Чтобы снова открыть результат прежнего поиска, выберите его в списке "
+      "«Файл результатов». Ползунок задаёт разницу во времени, кнопки — дневные "
+      "или ночные пролёты.\n\n"
+      "**🔦 Пролёты ICESat-2.** Показывает, когда ICESat-2 проходил над районом и какая "
+      "пара AMSR2/AMSR3 была ближайшей по времени. Строки «прогноз» — будущие пролёты, "
+      "рассчитанные по орбите. Вкладка только показывает сохранённые результаты; "
+      "начать новый поиск здесь пока нельзя.\n\n"
       "**⬇️ Загрузка.** Выберите прибор, дни, район (прямоугольник или круг), "
       "наименьшую покрытую часть района и каналы. «Найти пролёты» показывает пролёты; "
       "«Загрузить район» читает из каждого файла на сервере JAXA только район и выбранные "
       "каналы и записывает небольшой файл .nc и по одному файлу .txt на частоту в папку "
       "data\\amsr3_subsets. Пролёт пропускается, если данных в районе меньше, чем задано.\n\n"
-      "**🗺️ Карта.** Выберите прибор (AMSR3 или AMSR2), каналы, файл, трек и район "
+      "**🗺️ Карта.** Выберите прибор (AMSR3, AMSR2 или GMI), каналы, файл, трек и район "
       "карты, затем нажмите «Построить карту». «Сохранить PNG» записывает картинку в "
       "папку results\\maps. Если выбран трек, под картой появляется картинка глубин: "
       "плотность фотонов и глубины ATL13 (красные точки) или только глубины ATL13, если "

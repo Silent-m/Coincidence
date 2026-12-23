@@ -32,7 +32,7 @@ Version 0.1.0 (December 2026). Each version is also a git tag (`v0.1.0`).
   pixels. Writes one `.nc` per pass and one `.txt` per frequency.
   `--search-only` lists the passes without logging in.
 - **`gmi_search.py`** — lists GMI passes over an area (box or circle) from
-  NASA's catalogue, with the estimated time over the area, the direction and
+  JAXA's catalogue (default) or NASA's (`--source nasa`; needed for L1C), with the estimated time over the area, the direction and
   the part of the area covered, and compares them with the AMSR2/AMSR3 pairs
   of a pairs list. GPM's orbit is not sun-synchronous, so GMI passes at a
   different hour each day. Search only; nothing is downloaded.

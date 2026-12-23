@@ -5,6 +5,7 @@ What changed for users, newest first.
 ## Unreleased
 
 ### Added
+- `gmi_search.py` searches JAXA's catalogue by default; `--source nasa` searches NASA's.
 - GMI (GPM satellite): search for passes over an area (`gmi_search.py`) and maps (`gmi_map.py`, Map tab).
 - Map tab: rainbow colours, and a slider for each map to choose the coldest and warmest colour.
 - Shore-to-shore pictures of the bottom along an ICESat-2 track (`bathy_line.py`).

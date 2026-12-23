@@ -48,6 +48,7 @@ MAX_WIDTH_KM = 1500.0           # JAXA outline: the two edges are never farther 
 INCLINATION = 65.0              # GPM Core Observatory orbit, deg
 ORBIT_MIN = (90.0, 96.0)        # a full orbit file lasts ~93 min
 NEAR_DEG = 30.0                 # only outline areas whose centre is closer than this are tested
+MARGIN = timedelta(hours=2)     # longer than one orbit: finds files that run past midnight
 
 
 def beyond(p, q, km):
@@ -93,8 +94,13 @@ def jaxa_files(area, d0, d1):
     [(begin, end, name, version, size in MB, small areas)]; and the number skipped."""
     start = datetime(d0.year, d0.month, d0.day, tzinfo=timezone.utc)
     end = datetime(d1.year, d1.month, d1.day, tzinfo=timezone.utc) + timedelta(days=1)
-    best, skipped = {}, 0
-    for f in coincidence.search(JAXA_L1B, area.bbox, start, end, "GMI"):
+    W, E, S, N = area.bbox
+    feats, best, skipped = [], {}, 0
+    for t0, t1 in coincidence.month_chunks(start, end):
+        feats += coincidence.get_records(JAXA_L1B, "%.3f,%.3f,%.3f,%.3f" % (W, S, E, N),
+                                         t0 - MARGIN, t1 + MARGIN)
+        print(f"  GMI {t0:%Y-%m}: {len(feats)} granules so far", flush=True)
+    for f in feats:
         p = f.get("properties") or {}
         orbit, _, version = str(p.get("identifier") or "").rpartition("_")
         if orbit and (orbit not in best or version > best[orbit][0]):
@@ -227,18 +233,32 @@ def main():
         print(f"{len(pairs)} AMSR2/AMSR3 pairs read from {args.pairs}"
               f" ({'all' if args.all_pairs else 'close=yes only'})")
 
-    if args.source == "jaxa":
+    rows = find_passes(area, d0, d1, args.source, args.product, args.version, args.min_cover,
+                       pairs, args.max_gap)
+    out = write_passes(args.out or f"gmi_passes_{d0:%Y%m%d}_{d1:%Y%m%d}.csv", rows)
+    n_match = sum(r["match"] == "yes" for r in rows)
+    print(f"\n{len(rows)} GMI pass(es)"
+          + (f", {n_match} within {args.max_gap:g} min of both AMSR2 and AMSR3" if pairs else "")
+          + f".\nWritten to {out}\nTimes are estimates from the orbit file times (about 1-2 min).")
+
+
+def find_passes(area, d0, d1, source="jaxa", product="1B", version="08", min_cover=0.0,
+                pairs=(), max_gap=90.0):
+    """Search the catalogue and list the passes over the area on the days d0 .. d1 (dates):
+    one dict per pass (the columns of the CSV), in time order. pairs: from read_pairs.
+    Stops (SystemExit) if JAXA's catalogue fails; NASA's library raises its own errors."""
+    if source == "jaxa":
         short = "GMI L1B (JAXA)"
         print(f"Area: {area.text()}   Period: {d0} .. {d1}   {short}, newest version", flush=True)
         files, skipped = jaxa_files(area, d0, d1)
     else:
-        short = PRODUCTS[args.product]
-        print(f"Area: {area.text()}   Period: {d0} .. {d1}   {short} v{args.version} (NASA)", flush=True)
-        files, skipped = nasa_files(area, d0, d1, short, args.version)
+        short = PRODUCTS[product]
+        print(f"Area: {area.text()}   Period: {d0} .. {d1}   {short} v{version} (NASA)", flush=True)
+        files, skipped = nasa_files(area, d0, d1, short, version)
     print(f"{len(files)} orbit file(s) touch the area's box")
 
     grid = make_grid(area)
-    rows, outside, low = [], 0, 0
+    rows, outside, low, other_day = [], 0, 0, 0
     for begin, end, name, ver, mb, rings in files:
         found = passes_in(rings, area, grid)
         if found is None:
@@ -250,10 +270,13 @@ def main():
         minutes = (end - begin).total_seconds() / 60.0
         note = "" if ORBIT_MIN[0] <= minutes <= ORBIT_MIN[1] else "partial orbit: time estimate unreliable"
         for asc, cover in found:
-            if cover * 100 < args.min_cover:
+            t = gmi_time(begin, end, area.centre[1], asc)
+            if not d0 <= t.date() <= d1:
+                other_day += 1
+                continue
+            if cover * 100 < min_cover:
                 low += 1
                 continue
-            t = gmi_time(begin, end, area.centre[1], asc)
             row = {"gmi_utc": t.strftime("%Y-%m-%d %H:%M"), "gmi_dir": "asc" if asc else "desc",
                    "cover_pct": f"{cover * 100:.0f}", "match": "", "amsr2_utc": "", "amsr3_utc": "",
                    "gap_min_gmi_minus_amsr2": "", "gap_min_gmi_minus_amsr3": "",
@@ -262,7 +285,7 @@ def main():
                    "area": area.text()}
             if pairs:
                 worst, p, g2, g3 = nearest_pair(t, pairs)
-                row.update(match="yes" if worst <= args.max_gap else "no",
+                row.update(match="yes" if worst <= max_gap else "no",
                            amsr2_utc=p["amsr2_utc"], amsr3_utc=p["amsr3_utc"],
                            gap_min_gmi_minus_amsr2=f"{g2:+.1f}", gap_min_gmi_minus_amsr3=f"{g3:+.1f}",
                            gap_min_amsr3_minus_amsr2=p["gap_min_amsr3_minus_amsr2"],
@@ -273,8 +296,10 @@ def main():
         print(f"  {skipped} file(s) skipped (no time or no usable outline in the catalogue)")
     if outside:
         print(f"  {outside} file(s) touch only the area's box, not the area itself")
+    if other_day:
+        print(f"  {other_day} pass(es) left out: before the first or after the last day")
     if low:
-        print(f"  {low} pass(es) left out: less than {args.min_cover:g} % of the area inside the outline")
+        print(f"  {low} pass(es) left out: less than {min_cover:g} % of the area inside the outline")
 
     for t, r in rows:
         line = f"  {r['gmi_utc']}  {r['gmi_dir']:4s}  cover {r['cover_pct']:>3s} %"
@@ -284,15 +309,17 @@ def main():
                      f"{'  MATCH' if r['match'] == 'yes' else ''}")
         print(line + (f"  ({r['note']})" if r["note"] else ""))
 
-    out = free_name(paths.new(args.out or f"gmi_passes_{d0:%Y%m%d}_{d1:%Y%m%d}.csv", "gmi_passes"))
+    return [r for _, r in rows]
+
+
+def write_passes(name, rows):
+    """Write the passes to a new CSV (name, or name with _2, _3 ...). Returns its path."""
+    out = free_name(paths.new(name, "gmi_passes"))
     with open(out, "x", newline="", encoding="utf-8-sig") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(rows[0][1]) if rows else ["gmi_utc"])
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]) if rows else ["gmi_utc"])
         w.writeheader()
-        w.writerows(r for _, r in rows)
-    n_match = sum(r["match"] == "yes" for _, r in rows)
-    print(f"\n{len(rows)} GMI pass(es)"
-          + (f", {n_match} within {args.max_gap:g} min of both AMSR2 and AMSR3" if pairs else "")
-          + f".\nWritten to {out}\nTimes are estimates from the orbit file times (about 1-2 min).")
+        w.writerows(rows)
+    return out
 
 
 if __name__ == "__main__":

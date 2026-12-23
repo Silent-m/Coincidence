@@ -9,7 +9,7 @@ Currently supported:
 |---|---|---|---|
 | AMSR2 (microwave radiometer) | GCOM-W | JAXA G-Portal | L1B / L1R |
 | AMSR3 (microwave radiometer) | GOSAT-GW | JAXA G-Portal | L1B / L1R |
-| GMI (microwave radiometer) | GPM Core Observatory | NASA Earthdata | 1BGMI (search and map), 1CGMI (search) |
+| GMI (microwave radiometer) | GPM Core Observatory | JAXA G-Portal (search), NASA Earthdata | 1BGMI (search and map), 1CGMI (search) |
 | ATLAS (photon-counting lidar) | ICESat-2 | NASA Earthdata | ATL13, ATL03, ATL08 |
 | MODIS (infrared radiometer) | Aqua, Terra | NASA Earthdata | MxD11_L2, MxD07_L2, L2P |
 | VIIRS (infrared radiometer) | SNPP, NOAA-20, NOAA-21 | NASA Earthdata | VNP21 / VJ121 / VJ221, L2P |
@@ -136,6 +136,10 @@ The interface can be used from this computer only. Tabs:
   and a new pair search for a box or circle with a coverage limit (needs the
   internet; the new list goes to `results/pairs`).
 - **ICESat-2** — ICESat-2 crossings.
+- **GMI** — new search for GMI passes over a box or circle (as `gmi_search.py`,
+  L1B), optionally compared with a pairs list (needs the internet; the new list
+  goes to `results/gmi_passes`), and the saved lists. "Advanced settings" in the
+  sidebar chooses the catalogue: JAXA (default) or NASA.
 - **Download** — AMSR3 area download over SFTP (as `amsr3_get.py`). The
   user name and key file are typed each time and never stored.
 - **Map** — AMSR3, AMSR2 or GMI map from a local file, with a choice of

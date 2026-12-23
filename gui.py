@@ -4,10 +4,10 @@ Run from the project folder:
     python -m streamlit run gui.py --server.port 8510 --server.address localhost
 (without --server.address localhost other computers could open it; it then refuses to work)
 
-Only the pair search (JAXA catalogue) and the Download tab (catalogue and SFTP)
-use the internet; the rest only reads files already in the folder. Files
-written: a new pairs CSV after each pair search, a map PNG on request, and the
-downloaded areas in the folder data/amsr3_subsets. Data and results are looked
+Only the pair search (JAXA catalogue), the GMI search (JAXA or NASA catalogue) and
+the Download tab (catalogue and SFTP) use the internet; the rest only reads files
+already in the folder. Files written: a new CSV after each pair or GMI search, a map
+PNG on request, and the downloaded areas in the folder data/amsr3_subsets. Data and results are looked
 for in their subfolders (see paths.py) and at the top of the project folder. A
 file that exists is never overwritten (_2, _3 ... are added to the name).
 """
@@ -55,7 +55,7 @@ def files(pattern, *kinds):
 def show_table(df, keep):
     """Table with translated column names and values (the CSV itself is not changed)."""
     df = df[[c for c in keep if c in df.columns]].copy()
-    for c in ("pass", "note", "icesat2_dir"):
+    for c in ("pass", "note", "icesat2_dir", "gmi_dir", "match"):
         if c in df.columns:
             df[c] = df[c].map(lambda v: L["val"].get(v, v))
     if "status" in df.columns:
@@ -155,6 +155,11 @@ with st.sidebar:
     st.caption(L["folder"](HERE))
     st.caption(L["offline"])
     st.markdown("---")
+    with st.expander(L["adv"], expanded=False):
+        # stored as integer, language-independent: 0 = JAXA, 1 = NASA
+        gmi_src = st.radio(L["adv_gmi"], [0, 1], key="adv_gmi", help=L["adv_gmi_help"],
+                           format_func=lambda i: ["JAXA (G-Portal)", "NASA (Earthdata)"][i])
+    st.markdown("---")
     if st.button(L["btn_help"], width="stretch", key="k_help"):
         st.session_state["_show_help"] = True
     st.markdown("---")
@@ -188,7 +193,7 @@ st.caption(L["subtitle"])
 # the same tab under its new name (same pattern as Lerma).
 if "_tab_idx" not in st.session_state:
     st.session_state["_tab_idx"] = 0
-_tab_labels = [L["tab_pairs"], L["tab_ice"], L["tab_get"], L["tab_map"]]
+_tab_labels = [L["tab_pairs"], L["tab_ice"], L["tab_gmi"], L["tab_get"], L["tab_map"]]
 st.session_state["_tab_key"] = _tab_labels[st.session_state["_tab_idx"]]
 
 
@@ -197,8 +202,8 @@ def _on_tab_change():
         st.session_state["_tab_idx"] = _tab_labels.index(st.session_state["_tab_key"])
 
 
-tab_pairs, tab_ice, tab_get, tab_map = st.tabs(_tab_labels, key="_tab_key",
-                                               on_change=_on_tab_change)
+tab_pairs, tab_ice, tab_gmi, tab_get, tab_map = st.tabs(_tab_labels, key="_tab_key",
+                                                        on_change=_on_tab_change)
 
 # ─── AMSR2 / AMSR3 pairs ──────────────────────────────────────────────────────
 with tab_pairs:
@@ -276,6 +281,67 @@ with tab_ice:
         show_table(shown, ["status", "icesat2_utc", "icesat2_dir", "beams", "n_points",
                            "amsr2_utc", "amsr3_utc", "gap_min_icesat2_minus_amsr2",
                            "gap_min_icesat2_minus_amsr3", "gap_min_amsr3_minus_amsr2"])
+
+# ─── GMI passes ───────────────────────────────────────────────────────────────
+with tab_gmi:
+    st.caption(L["gmi_help"])
+    with st.expander(L["gs_title"], expanded=not files("gmi_passes*.csv", "gmi_passes")):
+        src = ["jaxa", "nasa"][gmi_src]
+        st.caption(L["gs_help"](src.upper()))
+        today = dt.datetime.now(dt.timezone.utc).date()
+        c1, c2 = st.columns(2)
+        g0 = c1.date_input(L["get_start"], value=today - dt.timedelta(days=30),
+                           format="YYYY-MM-DD", key="gs_d0")
+        g1 = c2.date_input(L["get_end"], value=today, format="YYYY-MM-DD", key="gs_d1")
+        gs_area = area_inputs("gs")
+        gs_cover = st.slider(L["gs_cover"], 0, 100, 50, step=5, key="gs_cover")
+        c1, c2 = st.columns([2, 1])
+        gs_pairs = c1.selectbox(L["gs_pairs"], [""] + files("*pairs*.csv", "pairs"), key="gs_pairs",
+                                format_func=lambda n: n or L["gs_no_pairs"])
+        gs_gap = c2.number_input(L["gs_gap"], min_value=1, value=90, step=5, key="gs_gap",
+                                 disabled=not gs_pairs)
+        if g1 < g0:
+            st.error(L["get_bad_dates"])
+        if st.button(L["get_search"], disabled=gs_area is None or g1 < g0, key="gs_btn"):
+            rows = None
+            with st.spinner(L["gs_running"](src.upper())):
+                try:
+                    import gmi_search  # only here: it loads NASA's library, which is slow to start
+                    with contextlib.redirect_stdout(_LiveLog(st.empty())):
+                        pairs = (gmi_search.read_pairs(os.path.join(HERE, gs_pairs), True)
+                                 if gs_pairs else [])
+                        rows = gmi_search.find_passes(gs_area, g0, g1, src, min_cover=gs_cover,
+                                                      pairs=pairs, max_gap=gs_gap)
+                except SystemExit as e:     # JAXA's catalogue: get_json stops after its tries
+                    _show_stop("catalogue", str(e))
+                except Exception as e:      # NASA's library has many kinds of errors
+                    _show_stop("nasa" if src == "nasa" else "other", f"{type(e).__name__}: {e}")
+            if rows is not None:
+                try:
+                    out = gmi_search.write_passes(f"gmi_passes_{g0:%Y%m%d}_{g1:%Y%m%d}.csv", rows)
+                    st.session_state["gmi_file"] = os.path.relpath(out, HERE)  # show the new file
+                    st.success(L["gs_saved"](os.path.relpath(out, HERE), len(rows)))
+                except OSError as e:
+                    _show_stop("write", f"{type(e).__name__}: {e}")
+    names = files("gmi_passes*.csv", "gmi_passes")
+    if not names:
+        st.info(L["no_files"]("gmi_passes*.csv"))
+    else:
+        name = st.selectbox(L["file"], names, key="gmi_file")
+        df = pd.read_csv(os.path.join(HERE, name), dtype=str, encoding="utf-8-sig",
+                         keep_default_na=False)
+        shown = df
+        if "match" in df.columns and df["match"].ne("").any():
+            if st.checkbox(L["gs_only"], key="gmi_only"):
+                shown = df[df["match"] == "yes"]
+        else:  # searched without a pairs list: no empty columns
+            shown = df[[c for c in df.columns if "amsr" not in c and c != "match"]]
+        if "area" in df.columns and len(df):
+            st.caption(L["ps_area"](df["area"].iloc[0]))
+        st.markdown(L["n_cross"](len(shown), len(df)))
+        show_table(shown, ["gmi_utc", "gmi_dir", "cover_pct", "match", "amsr2_utc", "amsr3_utc",
+                           "gap_min_gmi_minus_amsr2", "gap_min_gmi_minus_amsr3", "note",
+                           "product", "size_mb", "gmi_granule"])
 
 # ─── Map (AMSR3, AMSR2 or GMI) ────────────────────────────────────────────────
 # instrument: file pattern, data folder, name pattern (date, time, A/D), map module, channel sets

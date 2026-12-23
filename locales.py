@@ -11,10 +11,16 @@ _T = {
   "subtitle":     ("Near-simultaneous satellite observations of one area: "
                    "AMSR2, AMSR3 and ICESat-2."),
   "folder":       lambda p: f"Project folder: `{p}`",
-  "offline":      ("Only the pair search (JAXA catalogue) and the Download tab (catalogue and "
-                   "SFTP) use the internet. The rest only shows files already in the folder."),
+  "offline":      ("Only the pair search, the GMI search and the Download tab use the internet. "
+                   "The rest only shows files already in the folder."),
+  "adv":          "⚙️ Advanced settings",
+  "adv_gmi":      "Where to search for GMI passes",
+  "adv_gmi_help": ("JAXA is the usual choice. NASA lists the same passes; use it if JAXA does "
+                   "not answer. The covered part of the area can differ, because the two "
+                   "catalogues draw the outline of a pass differently."),
   "tab_pairs":    "📡 AMSR2 / AMSR3 pairs",
   "tab_ice":      "🔦 ICESat-2 crossings",
+  "tab_gmi":      "🌧️ GMI passes",
   "tab_map":      "🗺️ Map",
   "tab_get":      "⬇️ Download",
   "file":         "Results file",
@@ -49,6 +55,24 @@ _T = {
   "n_cross":      lambda n, total: f"{n} of {total} crossings shown",
   "observed":     "observed",
   "predicted":    "predicted",
+  # gmi
+  "gmi_help":     ("Each row is one pass of GMI (GPM satellite) over the area. GMI passes at a "
+                   "different hour each day. Times are estimates (about 1-2 min)."),
+  "gs_title":     "🔍 New search for GMI passes",
+  "gs_help":      lambda src: (
+      f"Asks the {src} catalogue for the GMI L1B passes over the area in the chosen days. "
+      "The result is written to a new file; no data are downloaded and no login is needed. "
+      "With a pairs list, each pass is compared with the nearest AMSR2/AMSR3 pair in it: "
+      "choose a list for the same area and days. "
+      "The catalogue (JAXA or NASA) is chosen in \"Advanced settings\" on the left."),
+  "gs_cover":     "Smallest part of the area inside each pass (rough), %",
+  "gs_pairs":     "Compare with a pairs list",
+  "gs_no_pairs":  "No comparison",
+  "gs_gap":       "Close = at most … minutes from both",
+  "gs_running":   lambda src: f"Asking the {src} catalogue…",
+  "gs_saved":     lambda name, n: (f"GMI passes found: {n}. Saved as `{name}` "
+                                   "(an existing file is never replaced)."),
+  "gs_only":      "Only passes close to both AMSR2 and AMSR3",
   # map
   "map_help":     ("Brightness temperature, V and H polarisation, from a local AMSR3, AMSR2 "
                    "or GMI L1B file. Violet is cold (water), red is warm (land). Black line: shoreline. "
@@ -114,6 +138,7 @@ _T = {
   "get_running":  "Downloading…",
   "get_cols":     {"time": "Time over the area (UTC)", "pass": "Pass", "file": "File"},
   "get_why":      lambda kind: {
+      "nasa":         "The NASA catalogue did not answer, or its answer could not be used. Try again later.",
       "catalogue":    "The JAXA catalogue did not answer, or its answer could not be used. Try again later.",
       "no_ssh":       ("The ssh program was not found. In Windows: Settings → System → Optional "
                        "features → add \"OpenSSH Client\"."),
@@ -170,6 +195,10 @@ _T = {
       "AMSR2/AMSR3 pair was nearest in time. \"Predicted\" rows are future passes, "
       "calculated from the orbit. This tab only shows saved results; a new search cannot be "
       "started here yet.\n\n"
+      "**🌧️ GMI passes.** \"New search for GMI passes\" lists when GMI (GPM satellite) "
+      "passed over the area and writes a new file. Choose a pairs list to see which passes "
+      "are close in time to both AMSR2 and AMSR3. The search uses the JAXA catalogue; "
+      "\"Advanced settings\" on the left switches it to NASA.\n\n"
       "**⬇️ Download.** Choose the instrument, the days, the area (rectangle or circle), "
       "the smallest covered part of the area and the channels. \"Search passes\" lists "
       "the passes; \"Download the area\" reads only the area and the chosen channels "
@@ -199,20 +228,31 @@ _T = {
     "gap_min_icesat2_minus_amsr2": "Gap ICESat-2−AMSR2, min",
     "gap_min_icesat2_minus_amsr3": "Gap ICESat-2−AMSR3, min",
     "amsr2_cover_pct": "AMSR2 covers, %", "amsr3_cover_pct": "AMSR3 covers, %",
+    "gmi_utc": "GMI (UTC)", "gmi_dir": "Direction", "cover_pct": "GMI covers, %",
+    "match": "Close to both", "gap_min_gmi_minus_amsr2": "Gap GMI−AMSR2, min",
+    "gap_min_gmi_minus_amsr3": "Gap GMI−AMSR3, min", "product": "Product",
+    "size_mb": "File size, MB", "gmi_granule": "File",
   },
   "val": {"day (asc)": "day (asc)", "night (desc)": "night (desc)",
           "partial scene: time estimate unreliable": "partial scene: time estimate unreliable",
-          "asc": "asc", "desc": "desc"},
+          "partial orbit: time estimate unreliable": "partial orbit: time estimate unreliable",
+          "asc": "asc", "desc": "desc", "yes": "yes", "no": "no"},
 },
 "ru": {
   "title":        "🛰️ Coincidence",
   "subtitle":     ("Близкие по времени спутниковые наблюдения одного района: "
                    "AMSR2, AMSR3 и ICESat-2."),
   "folder":       lambda p: f"Папка проекта: `{p}`",
-  "offline":      ("Интернет используют только поиск пар (каталог JAXA) и вкладка «Загрузка» "
-                   "(каталог и SFTP). Остальное только показывает файлы из папки."),
+  "offline":      ("Интернет используют только поиск пар, поиск пролётов GMI и вкладка "
+                   "«Загрузка». Остальное только показывает файлы из папки."),
+  "adv":          "⚙️ Дополнительные настройки",
+  "adv_gmi":      "Где искать пролёты GMI",
+  "adv_gmi_help": ("Обычный выбор — JAXA. В каталоге NASA те же пролёты; он пригодится, если "
+                   "JAXA не отвечает. Покрытая часть района может отличаться, потому что "
+                   "каталоги по-разному рисуют контур пролёта."),
   "tab_pairs":    "📡 Пары AMSR2 / AMSR3",
   "tab_ice":      "🔦 Пролёты ICESat-2",
+  "tab_gmi":      "🌧️ Пролёты GMI",
   "tab_map":      "🗺️ Карта",
   "tab_get":      "⬇️ Загрузка",
   "file":         "Файл результатов",
@@ -249,6 +289,24 @@ _T = {
                                     f"{_ru_plural(total, 'пролёта', 'пролётов', 'пролётов')}"),
   "observed":     "наблюдение",
   "predicted":    "прогноз",
+  # gmi
+  "gmi_help":     ("Каждая строка — один пролёт GMI (спутник GPM) над районом. GMI проходит "
+                   "каждый день в другой час. Время — оценка (около 1–2 мин)."),
+  "gs_title":     "🔍 Новый поиск пролётов GMI",
+  "gs_help":      lambda src: (
+      f"Запрашивает в каталоге {src} пролёты GMI (L1B) над районом в выбранные дни. "
+      "Результат записывается в новый файл; данные не загружаются, вход в учётную запись "
+      "не нужен. Если выбран список пар, каждый пролёт сравнивается с ближайшей парой "
+      "AMSR2/AMSR3 из него: выберите список для того же района и тех же дней. "
+      "Каталог (JAXA или NASA) выбирается слева в «Дополнительных настройках»."),
+  "gs_cover":     "Наименьшая часть района внутри каждого пролёта (грубо), %",
+  "gs_pairs":     "Сравнить со списком пар",
+  "gs_no_pairs":  "Без сравнения",
+  "gs_gap":       "Близко = не больше … минут от обоих",
+  "gs_running":   lambda src: f"Запрос к каталогу {src}…",
+  "gs_saved":     lambda name, n: (f"Найдено пролётов GMI: {n}. Сохранено как `{name}` "
+                                   "(существующий файл никогда не заменяется)."),
+  "gs_only":      "Только пролёты, близкие и к AMSR2, и к AMSR3",
   # map
   "map_help":     ("Радиояркостная температура, поляризации V и H, из файла AMSR3, AMSR2 или "
                    "GMI L1B в папке. Фиолетовый — холодно (вода), красный — тепло (суша). Чёрная линия — "
@@ -314,6 +372,7 @@ _T = {
   "get_running":  "Загрузка…",
   "get_cols":     {"time": "Время над районом (UTC)", "pass": "Пролёт", "file": "Файл"},
   "get_why":      lambda kind: {
+      "nasa":         "Каталог NASA не ответил, или его ответ нельзя использовать. Попробуйте позже.",
       "catalogue":    "Каталог JAXA не ответил, или его ответ нельзя использовать. Попробуйте позже.",
       "no_ssh":       ("Программа ssh не найдена. В Windows: Параметры → Система → Дополнительные "
                        "компоненты → добавить «Клиент OpenSSH»."),
@@ -372,6 +431,10 @@ _T = {
       "пара AMSR2/AMSR3 была ближайшей по времени. Строки «прогноз» — будущие пролёты, "
       "рассчитанные по орбите. Вкладка только показывает сохранённые результаты; "
       "начать новый поиск здесь пока нельзя.\n\n"
+      "**🌧️ Пролёты GMI.** «Новый поиск пролётов GMI» показывает, когда GMI (спутник GPM) "
+      "проходил над районом, и записывает новый файл. Выберите список пар, чтобы увидеть "
+      "пролёты, близкие по времени и к AMSR2, и к AMSR3. Поиск идёт по каталогу JAXA; "
+      "«Дополнительные настройки» слева переключают его на NASA.\n\n"
       "**⬇️ Загрузка.** Выберите прибор, дни, район (прямоугольник или круг), "
       "наименьшую покрытую часть района и каналы. «Найти пролёты» показывает пролёты; "
       "«Загрузить район» читает из каждого файла на сервере JAXA только район и выбранные "
@@ -400,10 +463,15 @@ _T = {
     "gap_min_icesat2_minus_amsr2": "Разница ICESat-2−AMSR2, мин",
     "gap_min_icesat2_minus_amsr3": "Разница ICESat-2−AMSR3, мин",
     "amsr2_cover_pct": "Покрытие AMSR2, %", "amsr3_cover_pct": "Покрытие AMSR3, %",
+    "gmi_utc": "GMI (UTC)", "gmi_dir": "Направление", "cover_pct": "Покрытие GMI, %",
+    "match": "Близко к обоим", "gap_min_gmi_minus_amsr2": "Разница GMI−AMSR2, мин",
+    "gap_min_gmi_minus_amsr3": "Разница GMI−AMSR3, мин", "product": "Продукт",
+    "size_mb": "Размер файла, МБ", "gmi_granule": "Файл",
   },
   "val": {"day (asc)": "день (восх.)", "night (desc)": "ночь (нисх.)",
           "partial scene: time estimate unreliable": "неполная сцена: оценка времени ненадёжна",
-          "asc": "восх.", "desc": "нисх."},
+          "partial orbit: time estimate unreliable": "неполный виток: оценка времени ненадёжна",
+          "asc": "восх.", "desc": "нисх.", "yes": "да", "no": "нет"},
 },
 }
 

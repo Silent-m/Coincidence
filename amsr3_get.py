@@ -1,4 +1,4 @@
-"""Download only the area and the chosen channels of AMSR3 or AMSR2 L1B passes from G-Portal.
+"""Download only the area and the chosen channels of AMSR3, AMSR2 or GMI L1B passes from G-Portal.
 
 For every pass in the period whose swath covers enough of the area, only the
 needed pieces of the file are read on the JAXA SFTP server. The result is a
@@ -12,6 +12,7 @@ Examples (from the project folder):
   python amsr3_get.py --start 2025-09-18 --search-only          (list the passes, no login)
   python amsr3_get.py --user NAME --key PATH --start 2025-09-18
   python amsr3_get.py --inst AMSR2 --user NAME --key PATH --start 2025-09-18
+  python amsr3_get.py --inst GMI --user NAME --key PATH --start 2025-10-18
   python amsr3_get.py --user NAME --key PATH --start 2025-09-01 --end 2025-09-30 ^
          --box 52.3 55.2 40.2 42.7 --channels 6.925 10.25 89.0A --min-cover 90
   python amsr3_get.py --user NAME --key PATH --start 2025-09-18 --circle 53.6 41.3 60
@@ -27,11 +28,17 @@ Area: --box W E S N (degrees) or --circle LON LAT RADIUS_KM; default the Kara-Bo
 --min-cover: smallest part of the area (%) that must have valid pixels of every chosen channel.
 Output: folder data/amsr3_subsets (made if missing): amsr3_<YYYYMMDD_HHMM>_<A|D>.nc and
 amsr3_<YYYYMMDD_HHMM>_<A|D>_<frequency>.txt (time = scan nearest the area centre);
-_2, _3 ... are added if a name exists. For AMSR2: folder data/amsr2_subsets, names amsr2_...
+_2, _3 ... are added if a name exists. For AMSR2: folder data/amsr2_subsets, names amsr2_...;
+for GMI: folder data/gmi_subsets, names gmi_...
 
 AMSR2 files store each channel in one or two large pieces, so a pass needs more traffic than
 an AMSR3 pass. The 6.9-36.5 GHz positions are calculated from the 89 GHz ones, as in
-amsr2_map.py. Pixels with radio interference are left out for AMSR3 only, not for AMSR2.
+amsr2_map.py. Pixels with radio interference are left out for AMSR3 and GMI, not for AMSR2.
+
+GMI (version 08 files): the channels 10.65-89 GHz share the same pixel positions; there is no H
+channel at 23.8 GHz. The channels at 166 and 183 GHz are not offered. One file holds a whole
+orbit, so it can hold two passes over the area (A = going north, D = going south; not day and
+night, GMI passes at any hour). Close to 65 N or S one pass can be cut in two at the turn.
 """
 import argparse
 import io
@@ -52,6 +59,7 @@ import numpy as np
 
 import amsr2_map
 import coincidence
+import gmi_map
 import paths
 from amsr3_map import cols_for, coords, need, rfi_mask, scaled, scan_time
 from locales import _T
@@ -83,12 +91,24 @@ INSTRUMENTS = {
         "missing": "missing; radio interference is not marked",
         "out": paths.folder("amsr2_subsets"),
     },
+    "GMI": {                                                      # catalogue: see gmi_search.py
+        "name": "GMI",
+        "label": "GMI (GPM) L1B",
+        "folder": "/product/Standard/GPM/GPM.GMI/1B.GMI/08/",     # + YYYY/MM/DD/
+        "channels": {"10.65": "10", "18.7": "18", "23.8": "23", "36.64": "36", "89.0": "89"},
+        "default": ["23.8", "36.64"],
+        "file": r"GPMCOR_GMI_(\d\d)(\d\d)(\d\d)\d{4}_\d{4}_\d{6}_1BS_G1B_08[A-Z]\.nc",  # yy, mm, dd
+        "missing": "missing or radio interference",
+        "out": paths.folder("gmi_subsets"),
+    },
 }
+# GMI channel code -> place of V and H in S1/Tb (None = no such channel), place in S1/RFIFlag
+GMI_S1 = {"10": (0, 1, 0), "18": (2, 3, 1), "23": (4, None, 2), "36": (5, 6, 3), "89": (7, 8, 4)}
 # channel code -> frequency in the AMSR2 variable names (10.7 = the 10.65 GHz channel)
 AMSR2_FREQ = {"06": "6.9", "07": "7.3", "10": "10.7", "18": "18.7", "23": "23.8", "36": "36.5"}
 HOST = "sftp.gportal.jaxa.jp"
 HOST_KEY = "SHA256:R4U9CMPo2RaB0ODvAxxUoyzVB7Fc0O3cPJIUclSp+rw"   # ED25519, recorded 14 Dec 2026
-MAX_PASS_MB = 30    # a pass normally needs 1-3 MB (AMSR3) or 5-7 MB (AMSR2, 2 channels)
+MAX_PASS_MB = 30    # a pass normally needs 1-3 MB (AMSR3, GMI) or 5-7 MB (AMSR2, 2 channels)
 USER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
 KBG_BOX = [52.3, 55.2, 40.2, 42.7]
 MARGIN = 0.3        # degrees read around the area (pixels near the edge also count)
@@ -195,9 +215,48 @@ def coverage(area, lon, lat, valid):
 
 # ------------------------------------------------------------- catalogue
 
+def pass_name(inst, p):
+    """AMSR2 / AMSR3 pass at fixed hours (day / night), GMI at any hour."""
+    names = ("ascending", "descending") if inst["name"] == "GMI" else ("day  ", "night")
+    return names[p["dir"] != "A"]
+
+
+def find_gmi(area, start, end):
+    """The same list as find_passes, for GMI: up to two passes per orbit file."""
+    import gmi_search                             # needs earthaccess: only loaded for GMI
+    try:
+        files, skipped = gmi_search.jaxa_files(area, start.date(), (end - timedelta(days=1)).date())
+    except SystemExit as e:
+        raise GetError("catalogue", str(e)) from None
+    grid, passes = coincidence.make_grid(area), []
+    for begin, stop, name, _, _, rings in files:
+        found = gmi_search.passes_in(rings, area, grid)
+        if found is None:
+            skipped += 1
+            continue
+        for asc, _ in found:
+            t = gmi_search.gmi_time(begin, stop, area.centre[1], asc)
+            if start <= t < end:
+                passes.append({"t": t, "dir": "A" if asc else "D", "id": os.path.splitext(name)[0],
+                               "url": name, "begin": begin, "end": stop})
+    if skipped:
+        print(f"  {skipped} file(s) skipped (no time or no usable outline in the catalogue)")
+    return sorted(passes, key=lambda p: p["t"])
+
+
 def find_passes(inst, area, start, end):
     """Passes (one per granule) whose footprint touches the area, with the
     estimated time over the area inside [start, end)."""
+    passes = find_gmi(area, start, end) if inst["name"] == "GMI" else find_amsr(inst, area, start, end)
+    print(f"{len(passes)} passes over the area ({area.text()}), "
+          f"{start:%Y-%m-%d} .. {end - timedelta(days=1):%Y-%m-%d}; "
+          f"catalogue traffic {coincidence.RECEIVED / 1e6:.2f} MB")
+    for p in passes:
+        print(f"  {p['t']:%Y-%m-%d %H:%M}  {pass_name(inst, p)}  {p['id']}")
+    return passes
+
+
+def find_amsr(inst, area, start, end):
     W, E, S, N = area.bbox
     bbox = "%.3f,%.3f,%.3f,%.3f" % (W, S, E, N)
     feats = []
@@ -206,14 +265,8 @@ def find_passes(inst, area, start, end):
             feats += coincidence.get_records(inst["dataset"], bbox, t0, t1)
         except SystemExit as e:                  # no answer, or an unusable reply
             raise GetError("catalogue", str(e)) from None
-    passes = [p for p in coincidence.to_passes(feats, inst["name"], area.centre[1])
-              if start <= p["t"] < end]
-    print(f"{len(passes)} passes over the area ({area.text()}), "
-          f"{start:%Y-%m-%d} .. {end - timedelta(days=1):%Y-%m-%d}; "
-          f"catalogue traffic {coincidence.RECEIVED / 1e6:.2f} MB")
-    for p in passes:
-        print(f"  {p['t']:%Y-%m-%d %H:%M}  {'day  ' if p['dir'] == 'A' else 'night'}  {p['id']}")
-    return passes
+    return [p for p in coincidence.to_passes(feats, inst["name"], area.centre[1])
+            if start <= p["t"] < end]
 
 
 def remote_path(inst, p):
@@ -225,6 +278,8 @@ def remote_path(inst, p):
     m = re.fullmatch(inst["file"], name)
     if not m:
         raise GetError("bad_name", f"unexpected granule name: {name[:200]!r}")
+    if inst["name"] == "GMI":                    # two-digit year; one folder per day
+        return f"{inst['folder']}20{m.group(1)}/{m.group(2)}/{m.group(3)}/{name}"
     return f"{inst['folder']}{m.group(1)}/{m.group(2)}/{name}"
 
 
@@ -568,6 +623,60 @@ def amsr2_block(f, area, p):
         return rs, cs, lat[rows[0]:rows[-1] + 1, cs], lon[rows[0]:rows[-1] + 1, cs]
 
 
+def gmi_coords(f, rows, cols):
+    lat, lon = (gmi_map.need(f, f"S1/{x}")[rows, cols].astype(float) for x in ("Latitude", "Longitude"))
+    bad = (np.abs(lat) > 90) | (np.abs(lon) > 360)
+    lat[bad], lon[bad] = np.nan, np.nan
+    return lat, lon
+
+
+def gmi_block(f, area, p):
+    """Same result as find_block, for GMI. The file holds a whole orbit from its southern end:
+    the first half goes north, the second half south; only the half of this pass is searched,
+    starting at the estimated time."""
+    n, w = gmi_map.need(f, "S1/Latitude").shape
+    W, E, S, N = area.bbox
+    first, last = (0, n // 2) if p["dir"] == "A" else (n // 2, n)
+    mid = round((p["t"] - p["begin"]) / (p["end"] - p["begin"]) * n)
+    half = 100 + int((N - S) / 2 * KM / 10)        # ~13 km per scan; 32 scans = 1 min
+    r0, r1 = max(first, min(mid, last) - half), min(last, max(mid, first) + half + 1)
+    while True:
+        lat, lon = gmi_coords(f, slice(r0, r1), slice(0, w))
+        ok = ((lat >= S - MARGIN) & (lat <= N + MARGIN)
+              & (lon >= W - MARGIN) & (lon <= E + MARGIN))
+        rows = np.where(ok.any(axis=1))[0]
+        if not rows.size:
+            nadir = lat[:, w // 2]
+            if (r0, r1) == (first, last) or np.nanmin(nadir) <= area.centre[1] <= np.nanmax(nadir):
+                return None                        # right latitude, but no pixel near the area
+            r0, r1 = first, last                   # the guess was wrong: look at the whole half
+            continue
+        if (rows[0] == 0 and r0 > first) or (rows[-1] == r1 - r0 - 1 and r1 < last):
+            r0, r1 = max(first, r0 - 300), min(last, r1 + 300)  # area reaches the window edge
+            continue
+        cols = np.where(ok.any(axis=0))[0]
+        rs, cs = slice(r0 + rows[0], r0 + rows[-1] + 1), slice(cols[0], cols[-1] + 1)
+        return rs, cs, lat[rows[0]:rows[-1] + 1, cs], lon[rows[0]:rows[-1] + 1, cs]
+
+
+def gmi_tb(f, ch, pol, rows, cols):
+    """Tb of one GMI channel, nan = missing; None if GMI has no such channel."""
+    tb = gmi_map.need(f, "S1/Tb")
+    if tb.shape[2] != gmi_map.NCHAN:
+        raise GetError("bad_file", f"S1/Tb has shape {tb.shape}")
+    k = GMI_S1[ch][pol == "H"]
+    if k is None:
+        return None
+    t = tb[rows, cols, k].astype(float)
+    t[~((t > 0) & (t <= 400))] = np.nan            # missing = -9999.9
+    return t
+
+
+def gmi_rfi(f, ch, rows, cols):
+    """True where the file marks radio interference (RFIFlag above 0)."""
+    return gmi_map.need(f, "S1/RFIFlag")[rows, cols, GMI_S1[ch][2]] > 0
+
+
 def find_block(f, area):
     """Scans and pixels around the area (MARGIN added), with few reads: the scan whose
     nadir is at the area's latitude is found in a few steps (the orbit angle changes
@@ -641,8 +750,8 @@ def read_pass(sftp, inst, p, area, chans, min_cover, max_mb):
     """Read one pass over SFTP. Returns ("no_pixel" | "low_cover", text) or
     ("ok", data needed by write_pass)."""
     path = remote_path(inst, p)
-    amsr2 = inst["name"] == "AMSR2"
-    time_of = amsr2_map.scan_time if amsr2 else scan_time
+    amsr2, gmi = inst["name"] == "AMSR2", inst["name"] == "GMI"
+    time_of = amsr2_map.scan_time if amsr2 else gmi_map.scan_time if gmi else scan_time
     try:
         size = sftp.size(path)
         handle = sftp.open(path)
@@ -651,7 +760,8 @@ def read_pass(sftp, inst, p, area, chans, min_cover, max_mb):
     rf = RemoteFile(sftp, handle, size or 0, max_mb * 1e6)
     try:
         with h5py.File(rf, "r") as f:
-            blk = amsr2_block(f, area, p) if amsr2 else find_block(f, area)
+            blk = (amsr2_block(f, area, p) if amsr2 else gmi_block(f, area, p) if gmi
+                   else find_block(f, area))
             if blk is None:
                 return "no_pixel", "no pixel in the area"
             rows, cols, lat23, lon23 = blk
@@ -665,20 +775,28 @@ def read_pass(sftp, inst, p, area, chans, min_cover, max_mb):
             data, cover = {}, {}
             for name in chans:
                 ch = inst["channels"][name]
-                lat, lon = (amsr2_coords if amsr2 else coords)(f, ch, rows, cols)
+                lat, lon = (lat23, lon23) if gmi else (amsr2_coords if amsr2 else coords)(f, ch, rows, cols)
                 tb = {}
                 for pol in ("V", "H"):
                     t = (amsr2_tb(f, ch, pol, rows, cols) if amsr2 else
+                         gmi_tb(f, ch, pol, rows, cols) if gmi else
                          scaled(need(f, f"Tb_Ch{ch}{pol}"), rows, cols_for(ch, cols)))
+                    if t is None:                # GMI has no 23.8 GHz H
+                        tb[pol] = None
+                        continue
                     if t.shape != lat.shape:
                         raise GetError("bad_file", f"Tb_Ch{ch}{pol} {t.shape} vs positions {lat.shape}")
-                    rfi = None if amsr2 else rfi_mask(f, ch, pol, rows, cols)
+                    rfi = (None if amsr2 else gmi_rfi(f, ch, rows, cols) if gmi
+                           else rfi_mask(f, ch, pol, rows, cols))
                     if rfi is not None and rfi.any():
                         t[rfi] = np.nan
                         print(f"  {name} GHz {pol}: {int(rfi.sum())} pixels with radio interference left out")
                     tb[pol] = t
                 data[name] = (ch, lat, lon, tb["V"], tb["H"])
-                cover[name] = coverage(area, lon, lat, np.isfinite(tb["V"]) & np.isfinite(tb["H"]))
+                valid = np.isfinite(tb["V"])
+                if tb["H"] is not None:
+                    valid &= np.isfinite(tb["H"])
+                cover[name] = coverage(area, lon, lat, valid)
     except GetError:
         raise
     except SystemExit as e:                     # need(): a variable is missing
@@ -753,6 +871,8 @@ def write_pass(r, p, area, out_dir, inst):
                 for vname, arr, units in ((f"Tb_Ch{ch}V", v, "K"), (f"Tb_Ch{ch}H", h, "K"),
                                           (f"Latitude_P{ch}", lat, "degrees_north"),
                                           (f"Longitude_P{ch}", lon, "degrees_east")):
+                    if arr is None:              # GMI has no 23.8 GHz H
+                        continue
                     ds = g.create_dataset(vname, data=arr[r_sl, cs].astype("f4"),
                                           compression="gzip", compression_opts=4)
                     ds.attrs["units"] = units
@@ -765,7 +885,8 @@ def write_pass(r, p, area, out_dir, inst):
             is89 = lat.shape[1] != keep_c.size
             cs = slice(2 * c_sl.start, 2 * c_sl.stop) if is89 else c_sl
             pix = np.arange(2 * cols.start, 2 * cols.stop)[cs] if is89 else pixels
-            la, lo, vv, hh = lat[r_sl, cs], lon[r_sl, cs], v[r_sl, cs], h[r_sl, cs]
+            la, lo, vv = lat[r_sl, cs], lon[r_sl, cs], v[r_sl, cs]
+            hh = None if h is None else h[r_sl, cs]
             ins = area.inside(lo, la)
             part = f"{stem}_{name}.txt.part"
             parts.append(part)
@@ -773,11 +894,11 @@ def write_pass(r, p, area, out_dir, inst):
                 fh.write(f"# {inst['name']} L1B  {r['src']}\n")
                 fh.write(f"# {name} GHz; area: {area.text()}; covered {cover[name] * 100:.0f} %\n")
                 fh.write(f"# Tb in K, nan = {inst['missing']}\n")
-                fh.write("scan pixel time_utc lat lon Tb_V Tb_H\n")
+                fh.write("scan pixel time_utc lat lon Tb_V" + ("" if hh is None else " Tb_H") + "\n")
                 for i, j in zip(*np.where(ins)):
                     t = times[i].strftime("%Y-%m-%dT%H:%M:%S") if times[i] else "nan"
                     fh.write(f"{scans[i]:5d} {pix[j]:4d} {t} {la[i, j]:9.4f} {lo[i, j]:9.4f} "
-                             f"{vv[i, j]:7.2f} {hh[i, j]:7.2f}\n")
+                             f"{vv[i, j]:7.2f}" + ("" if hh is None else f" {hh[i, j]:7.2f}") + "\n")
         done = []
         for part in parts:                            # all complete: give the real names
             final = part[:-len(".part")]
@@ -823,7 +944,7 @@ def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], ou
     try:
         for i, p in enumerate(passes, 1):
             print(f"[{i}/{len(passes)}] {p['t']:%Y-%m-%d %H:%M} "
-                  f"{'day' if p['dir'] == 'A' else 'night'}  {p['id']}", flush=True)
+                  f"{pass_name(inst, p).strip()}  {p['id']}", flush=True)
             b0, n0, ta = s.nbytes, s.nreads, time.time()
             rec = {"pass": p, "status": "failed", "kind": "other", "detail": "", "files": []}
             for attempt in (1, 2):
@@ -880,11 +1001,12 @@ def main():
     g.add_argument("--circle", nargs=3, type=float, metavar=("LON", "LAT", "KM"),
                    help="area circle: centre (degrees) and radius (km)")
     ap.add_argument("--channels", nargs="+", metavar="GHZ",
-                    help="frequencies, GHz (default 23.8 and 36.42 for AMSR3, 36.5 for AMSR2): "
+                    help="frequencies, GHz (default 23.8 and 36.42 for AMSR3, 36.5 for AMSR2, "
+                         "36.64 for GMI): "
                          + "; ".join(f"{k}: {' '.join(v['channels'])}" for k, v in INSTRUMENTS.items()))
     ap.add_argument("--min-cover", type=float, default=90,
                     help="smallest part of the area with valid data, %% (5-100, default 90)")
-    ap.add_argument("--out-dir", help="default data/amsr3_subsets or data/amsr2_subsets")
+    ap.add_argument("--out-dir", help="default data/amsr3_subsets, data/amsr2_subsets or data/gmi_subsets")
     ap.add_argument("--search-only", action="store_true", help="list the passes and stop (no login)")
     ap.add_argument("--tries", type=int, default=3, help="connection tries (default 3)")
     ap.add_argument("--wait", type=int, default=120, help="seconds between tries (default 120)")

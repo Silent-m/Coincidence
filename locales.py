@@ -123,6 +123,8 @@ _T = {
   "get_chans":    "Channels",
   "get_amsr2":    ("AMSR2 needs more traffic than AMSR3: about 5–7 MB per pass for two channels. "
                    "Pixels with radio interference are not marked."),
+  "get_gmi":      ("GMI passes at a different hour each day. There is no H channel at 23.8 GHz. "
+                   "The channels at 166 and 183 GHz cannot be downloaded here yet."),
   "ghz":          lambda f: f"{f} GHz",
   "get_user":     "G-Portal user name",
   "get_key":      "Private key file (full path)",
@@ -205,7 +207,8 @@ _T = {
       "the smallest covered part of the area and the channels. \"Search passes\" lists "
       "the passes; \"Download the area\" reads only the area and the chosen channels "
       "from each file on the JAXA server and writes a small .nc file and one .txt file "
-      "per frequency to the folder data\\amsr3_subsets or data\\amsr2_subsets. A pass is skipped if less of the area "
+      "per frequency to the folder data\\amsr3_subsets, data\\amsr2_subsets or "
+      "data\\gmi_subsets. A pass is skipped if less of the area "
       "has data than you asked for.\n\n"
       "**🗺️ Map.** Choose the instrument (AMSR3, AMSR2 or GMI), the channels, a file, a track "
       "and the map area, then click \"Draw map\". \"Save PNG\" writes the picture to the "
@@ -359,6 +362,8 @@ _T = {
   "get_chans":    "Каналы",
   "get_amsr2":    ("Для AMSR2 нужно больше трафика, чем для AMSR3: около 5–7 МБ на пролёт для двух "
                    "каналов. Пиксели с радиопомехами не отмечены."),
+  "get_gmi":      ("GMI проходит над районом каждый день в другое время. На 23,8 ГГц нет канала H. "
+                   "Каналы 166 и 183 ГГц здесь пока загрузить нельзя."),
   "ghz":          lambda f: f"{f.replace('.', ',')} ГГц",
   "get_user":     "Имя пользователя G-Portal",
   "get_key":      "Файл закрытого ключа (полный путь)",
@@ -443,7 +448,7 @@ _T = {
       "наименьшую покрытую часть района и каналы. «Найти пролёты» показывает пролёты; "
       "«Загрузить район» читает из каждого файла на сервере JAXA только район и выбранные "
       "каналы и записывает небольшой файл .nc и по одному файлу .txt на частоту в папку "
-      "data\\amsr3_subsets или data\\amsr2_subsets. Пролёт пропускается, если данных в районе меньше, чем задано.\n\n"
+      "data\\amsr3_subsets, data\\amsr2_subsets или data\\gmi_subsets. Пролёт пропускается, если данных в районе меньше, чем задано.\n\n"
       "**🗺️ Карта.** Выберите прибор (AMSR3, AMSR2 или GMI), каналы, файл, трек и район "
       "карты, затем нажмите «Построить карту». «Сохранить PNG» записывает картинку в "
       "папку results\\maps. Если выбран трек, под картой появляется картинка глубин: "

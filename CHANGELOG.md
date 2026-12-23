@@ -5,6 +5,7 @@ What changed for users, newest first.
 ## Unreleased
 
 ### Added
+- Download tab: GMI can be chosen too, channels 10.65 to 89 GHz (command line: `amsr3_get.py --inst GMI`).
 - Download tab: AMSR2 can be chosen as well as AMSR3 (command line: `amsr3_get.py --inst AMSR2`). Only the area and the chosen channels are downloaded.
 - GMI tab in the interface: search for GMI passes and compare them with an AMSR2 / AMSR3 pairs list. "Advanced settings" chooses JAXA's or NASA's catalogue.
 - `gmi_search.py` searches JAXA's catalogue by default; `--source nasa` searches NASA's.

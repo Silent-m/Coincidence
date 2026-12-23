@@ -7,8 +7,8 @@ Run from the project folder:
 Only the pair search (JAXA catalogue), the GMI search (JAXA or NASA catalogue) and
 the Download tab (catalogue and SFTP) use the internet; the rest only reads files
 already in the folder. Files written: a new CSV after each pair or GMI search, a map
-PNG on request, and the downloaded areas in data/amsr3_subsets or data/amsr2_subsets. Data and results are looked
-for in their subfolders (see paths.py) and at the top of the project folder. A
+PNG on request, and the downloaded areas in data/amsr3_subsets, data/amsr2_subsets or
+data/gmi_subsets. Data and results are looked for in their subfolders (see paths.py) and at the top of the project folder. A
 file that exists is never overwritten (_2, _3 ... are added to the name).
 """
 
@@ -537,8 +537,8 @@ with tab_get:
     cover = st.slider(L["get_cover"], 5, 100, 90, step=5, key="get_cover")
     chans = st.multiselect(L["get_chans"], list(inst["channels"]), default=inst["default"],
                            format_func=L["ghz"], key=f"get_chans_{inst_key}")
-    if inst_key == "AMSR2":
-        st.caption(L["get_amsr2"])
+    if inst_key in ("AMSR2", "GMI"):
+        st.caption(L[f"get_{inst_key.lower()}"])
     cu, ck = st.columns(2)
     user = cu.text_input(L["get_user"], key="get_user")
     keyfile = ck.text_input(L["get_key"], help=L["get_key_help"], key="get_keyfile")
@@ -575,10 +575,11 @@ with tab_get:
             st.info(L["get_none"])
         else:
             st.markdown(L["get_found"](len(passes)))
+            up, down = ((L["asc"], L["desc"]) if inst_key == "GMI"   # GMI passes at any hour
+                        else (L["pass_day"], L["pass_night"]))
             st.dataframe(pd.DataFrame({
                 L["get_cols"]["time"]: [p["t"].strftime("%Y-%m-%d %H:%M") for p in passes],
-                L["get_cols"]["pass"]: [L["pass_day"] if p["dir"] == "A" else L["pass_night"]
-                                        for p in passes],
+                L["get_cols"]["pass"]: [up if p["dir"] == "A" else down for p in passes],
                 L["get_cols"]["file"]: [p["id"] for p in passes]}),
                 hide_index=True, width="stretch")
             ready = bool(user and keyfile and chans)

@@ -17,6 +17,7 @@ FOLDERS = {
     "amsr3": "data/amsr3",
     "amsr2_subsets": "data/amsr2_subsets",
     "amsr3_subsets": "data/amsr3_subsets",
+    "gmi_subsets": "data/gmi_subsets",
     "modis": "data/modis",
     "viirs": "data/viirs",
     "gmi": "data/gmi",

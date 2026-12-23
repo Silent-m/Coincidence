@@ -5,6 +5,7 @@ What changed for users, newest first.
 ## Unreleased
 
 ### Added
+- Download tab: AMSR2 can be chosen as well as AMSR3 (command line: `amsr3_get.py --inst AMSR2`). Only the area and the chosen channels are downloaded.
 - GMI tab in the interface: search for GMI passes and compare them with an AMSR2 / AMSR3 pairs list. "Advanced settings" chooses JAXA's or NASA's catalogue.
 - `gmi_search.py` searches JAXA's catalogue by default; `--source nasa` searches NASA's.
 - GMI (GPM satellite): search for passes over an area (`gmi_search.py`) and maps (`gmi_map.py`, Map tab).
@@ -12,11 +13,13 @@ What changed for users, newest first.
 - Shore-to-shore pictures of the bottom along an ICESat-2 track (`bathy_line.py`).
 
 ### Changed
+- Date fields: day/month/year, the calendar is in the language of the interface and its week starts on Monday, and choosing the first day also sets the last day to the same date.
 - Help and labels in the interface are written in plainer language.
 - The interface works only on the computer where it was started.
 - If the saved list of ICESat-2 results (`icesat2_cache.json`) cannot be read, `icesat2.py` stops and leaves the file as it is.
 
 ### Fixed
+- Interface: the result line of a search or download stays on the page when the language is switched.
 - Searches in JAXA's catalogue: an incomplete reply now stops the search with a message. Before, passes could be missing without a warning.
 - ICESat-2 bottom test (`bathy_test.py`): the water surface is measured over water only and follows its slope along the track. Before, flat land could be taken for water, and depths were shifted by up to some tenths of a metre.
 - MODIS / VIIRS maps (`modis_map.py`): files from different satellites or passes are no longer mixed in one picture; the script stops with a message. The VIIRS land temperature map says which pixel quality it shows, and `--best-only` shows only the best pixels.

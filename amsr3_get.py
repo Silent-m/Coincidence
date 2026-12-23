@@ -1,4 +1,4 @@
-"""Download only the area and the chosen channels of AMSR3 L1B passes from G-Portal.
+"""Download only the area and the chosen channels of AMSR3 or AMSR2 L1B passes from G-Portal.
 
 For every pass in the period whose swath covers enough of the area, only the
 needed pieces of the file are read on the JAXA SFTP server. The result is a
@@ -11,6 +11,7 @@ command. The server key must already be in known_hosts. Only ssh reads the key f
 Examples (from the project folder):
   python amsr3_get.py --start 2025-09-18 --search-only          (list the passes, no login)
   python amsr3_get.py --user NAME --key PATH --start 2025-09-18
+  python amsr3_get.py --inst AMSR2 --user NAME --key PATH --start 2025-09-18
   python amsr3_get.py --user NAME --key PATH --start 2025-09-01 --end 2025-09-30 ^
          --box 52.3 55.2 40.2 42.7 --channels 6.925 10.25 89.0A --min-cover 90
   python amsr3_get.py --user NAME --key PATH --start 2025-09-18 --circle 53.6 41.3 60
@@ -26,7 +27,11 @@ Area: --box W E S N (degrees) or --circle LON LAT RADIUS_KM; default the Kara-Bo
 --min-cover: smallest part of the area (%) that must have valid pixels of every chosen channel.
 Output: folder data/amsr3_subsets (made if missing): amsr3_<YYYYMMDD_HHMM>_<A|D>.nc and
 amsr3_<YYYYMMDD_HHMM>_<A|D>_<frequency>.txt (time = scan nearest the area centre);
-_2, _3 ... are added if a name exists.
+_2, _3 ... are added if a name exists. For AMSR2: folder data/amsr2_subsets, names amsr2_...
+
+AMSR2 files store each channel in one or two large pieces, so a pass needs more traffic than
+an AMSR3 pass. The 6.9-36.5 GHz positions are calculated from the 89 GHz ones, as in
+amsr2_map.py. Pixels with radio interference are left out for AMSR3 only, not for AMSR2.
 """
 import argparse
 import io
@@ -45,27 +50,45 @@ from datetime import datetime, timedelta, timezone
 import h5py
 import numpy as np
 
+import amsr2_map
 import coincidence
 import paths
 from amsr3_map import cols_for, coords, need, rfi_mask, scaled, scan_time
 from locales import _T
 
-# Instruments that can be downloaded (first version: AMSR3 only).
-# channels: name shown to the user -> channel code in the file
+# Instruments that can be downloaded.
+# channels: name shown to the user -> channel code (as in the AMSR3 files; used in the results)
 INSTRUMENTS = {
     "AMSR3": {
+        "name": "AMSR3",
         "label": "AMSR3 (GOSAT-GW) L1B",
         "dataset": "31001001",                                   # G-Portal catalogue ID
         "folder": "/product/Standard/GGW/GGW.AMSR3/L1.L1B/01A/",  # SFTP folder (+ YYYY/MM/)
         "channels": {"6.925": "06", "7.3": "07", "10.25": "10u", "10.65": "10",
                      "18.7": "18", "23.8": "23", "36.42": "36", "89.0A": "89A", "89.0B": "89B"},
         "default": ["23.8", "36.42"],
+        "file": r"GGWAM3_(\d{4})(\d\d)\d{6}[AD]\d{3}_[A-Za-z0-9]+\.nc",   # file name (year, month)
+        "missing": "missing or radio interference",               # meaning of nan in the .txt
+        "out": paths.folder("amsr3_subsets"),
+    },
+    "AMSR2": {
+        "name": "AMSR2",
+        "label": "AMSR2 (GCOM-W) L1B",
+        "dataset": "11001001",
+        "folder": "/product/Standard/GCOM-W/GCOM-W.AMSR2/L1B/2/",
+        "channels": {"6.925": "06", "7.3": "07", "10.65": "10", "18.7": "18", "23.8": "23",
+                     "36.5": "36", "89.0A": "89A", "89.0B": "89B"},
+        "default": ["23.8", "36.5"],
+        "file": r"GW1AM2_(\d{4})(\d\d)\d{6}_\d{3}[AD]_[A-Za-z0-9]+_\d+\.h5",
+        "missing": "missing; radio interference is not marked",
+        "out": paths.folder("amsr2_subsets"),
     },
 }
-OUT_DIR = paths.folder("amsr3_subsets")
+# channel code -> frequency in the AMSR2 variable names (10.7 = the 10.65 GHz channel)
+AMSR2_FREQ = {"06": "6.9", "07": "7.3", "10": "10.7", "18": "18.7", "23": "23.8", "36": "36.5"}
 HOST = "sftp.gportal.jaxa.jp"
 HOST_KEY = "SHA256:R4U9CMPo2RaB0ODvAxxUoyzVB7Fc0O3cPJIUclSp+rw"   # ED25519, recorded 14 Dec 2026
-MAX_PASS_MB = 30    # a pass normally needs 1-3 MB; the whole file is ~100 MB
+MAX_PASS_MB = 30    # a pass normally needs 1-3 MB (AMSR3) or 5-7 MB (AMSR2, 2 channels)
 USER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
 KBG_BOX = [52.3, 55.2, 40.2, 42.7]
 MARGIN = 0.3        # degrees read around the area (pixels near the edge also count)
@@ -183,7 +206,7 @@ def find_passes(inst, area, start, end):
             feats += coincidence.get_records(inst["dataset"], bbox, t0, t1)
         except SystemExit as e:                  # no answer, or an unusable reply
             raise GetError("catalogue", str(e)) from None
-    passes = [p for p in coincidence.to_passes(feats, "AMSR3", area.centre[1])
+    passes = [p for p in coincidence.to_passes(feats, inst["name"], area.centre[1])
               if start <= p["t"] < end]
     print(f"{len(passes)} passes over the area ({area.text()}), "
           f"{start:%Y-%m-%d} .. {end - timedelta(days=1):%Y-%m-%d}; "
@@ -196,9 +219,10 @@ def find_passes(inst, area, start, end):
 def remote_path(inst, p):
     """SFTP path built from the granule name only (the catalogue text is not trusted)."""
     name = os.path.basename(str(p["url"]).split(":", 1)[-1]) or str(p["id"])
-    if not name.endswith(".nc"):
-        name += ".nc"
-    m = re.fullmatch(r"GGWAM3_(\d{4})(\d\d)\d{6}[AD]\d{3}_[A-Za-z0-9]+\.nc", name)
+    ending = inst["file"][-3:]                   # ".nc" or ".h5"
+    if not name.endswith(ending):
+        name += ending
+    m = re.fullmatch(inst["file"], name)
     if not m:
         raise GetError("bad_name", f"unexpected granule name: {name[:200]!r}")
     return f"{inst['folder']}{m.group(1)}/{m.group(2)}/{name}"
@@ -492,6 +516,58 @@ def orbit_angle(lat):
     return math.degrees(math.asin(max(-1.0, min(1.0, s))))
 
 
+def amsr2_coords(f, ch, rows, cols):
+    """AMSR2 pixel positions of one channel: 89 GHz as stored, the lower frequencies
+    calculated from 89A and the co-registration parameters in the file."""
+    ab = "89B" if ch == "89B" else "89A"
+    lat, lon = (amsr2_map.need(f, name.replace("89A", ab))[rows].astype(float)
+                for name in (amsr2_map.LAT89A, amsr2_map.LON89A))
+    bad = (np.abs(lat) > 90) | (np.abs(lon) > 360)
+    lat[bad], lon[bad] = np.nan, np.nan
+    if not ch.startswith("89"):
+        k = amsr2_map.COREG_KEY[AMSR2_FREQ[ch]]
+        a1, a2 = (amsr2_map.coreg(f, f"CoRegistrationParameter{x}").get(k) for x in ("A1", "A2"))
+        if a1 is None or a2 is None:             # positions would be 5-7 km off: stop
+            raise GetError("bad_file", f"no co-registration parameters for {k}")
+        lat, lon = amsr2_map.low_freq_coords(lat, lon, a1, a2)
+    c = cols_for(ch, cols)
+    return lat[:, c], lon[:, c]
+
+
+def amsr2_tb(f, ch, pol, rows, cols):
+    freq = f"89.0GHz-{ch[-1]}" if ch.startswith("89") else f"{AMSR2_FREQ[ch]}GHz"
+    return amsr2_map.scaled(amsr2_map.need(f, f"Brightness Temperature ({freq},{pol})"),
+                            rows, cols_for(ch, cols))
+
+
+def amsr2_block(f, area, p):
+    """Same result as find_block, for AMSR2. Positions are stored in pieces of 539 scans, so
+    single scans cost as much as a whole piece: the first guess is the estimated time."""
+    n, w = amsr2_map.need(f, amsr2_map.LAT89A).shape
+    W, E, S, N = area.bbox
+    mid = round((p["t"] - p["begin"]) / (p["end"] - p["begin"]) * n)
+    half = 100 + int((N - S) / 2 * KM / 10)        # ~10 km per scan; 40 scans = 1 min
+    r0, r1 = max(0, min(mid, n) - half), min(n, max(mid, 0) + half + 1)
+    while True:
+        lat, lon = amsr2_coords(f, "23", slice(r0, r1), slice(0, w // 2))
+        ok = ((lat >= S - MARGIN) & (lat <= N + MARGIN)
+              & (lon >= W - MARGIN) & (lon <= E + MARGIN))
+        rows = np.where(ok.any(axis=1))[0]
+        whole = r0 == 0 and r1 == n
+        if not rows.size:
+            nadir = lat[:, lat.shape[1] // 2]
+            if whole or np.nanmin(nadir) <= area.centre[1] <= np.nanmax(nadir):
+                return None                        # right latitude, but no pixel near the area
+            r0, r1 = 0, n                          # the guess was wrong: look at all scans
+            continue
+        if (rows[0] == 0 and r0 > 0) or (rows[-1] == r1 - r0 - 1 and r1 < n):
+            r0, r1 = max(0, r0 - 300), min(n, r1 + 300)        # area reaches the window edge
+            continue
+        cols = np.where(ok.any(axis=0))[0]
+        rs, cs = slice(r0 + rows[0], r0 + rows[-1] + 1), slice(cols[0], cols[-1] + 1)
+        return rs, cs, lat[rows[0]:rows[-1] + 1, cs], lon[rows[0]:rows[-1] + 1, cs]
+
+
 def find_block(f, area):
     """Scans and pixels around the area (MARGIN added), with few reads: the scan whose
     nadir is at the area's latitude is found in a few steps (the orbit angle changes
@@ -565,6 +641,8 @@ def read_pass(sftp, inst, p, area, chans, min_cover, max_mb):
     """Read one pass over SFTP. Returns ("no_pixel" | "low_cover", text) or
     ("ok", data needed by write_pass)."""
     path = remote_path(inst, p)
+    amsr2 = inst["name"] == "AMSR2"
+    time_of = amsr2_map.scan_time if amsr2 else scan_time
     try:
         size = sftp.size(path)
         handle = sftp.open(path)
@@ -573,7 +651,7 @@ def read_pass(sftp, inst, p, area, chans, min_cover, max_mb):
     rf = RemoteFile(sftp, handle, size or 0, max_mb * 1e6)
     try:
         with h5py.File(rf, "r") as f:
-            blk = find_block(f, area)
+            blk = amsr2_block(f, area, p) if amsr2 else find_block(f, area)
             if blk is None:
                 return "no_pixel", "no pixel in the area"
             rows, cols, lat23, lon23 = blk
@@ -582,18 +660,19 @@ def read_pass(sftp, inst, p, area, chans, min_cover, max_mb):
                 return "low_cover", f"the swath covers {geo:.0%} of the area"
             d2 = km_xy(lon23, lat23, area.centre)
             d2 = d2[0] ** 2 + d2[1] ** 2
-            when = scan_time(f, rows.start + int(np.unravel_index(np.nanargmin(d2), d2.shape)[0]))
-            times = [scan_time(f, r) for r in range(rows.start, rows.stop)]
+            when = time_of(f, rows.start + int(np.unravel_index(np.nanargmin(d2), d2.shape)[0]))
+            times = [time_of(f, r) for r in range(rows.start, rows.stop)]
             data, cover = {}, {}
             for name in chans:
                 ch = inst["channels"][name]
-                lat, lon = coords(f, ch, rows, cols)
+                lat, lon = (amsr2_coords if amsr2 else coords)(f, ch, rows, cols)
                 tb = {}
                 for pol in ("V", "H"):
-                    t = scaled(need(f, f"Tb_Ch{ch}{pol}"), rows, cols_for(ch, cols))
+                    t = (amsr2_tb(f, ch, pol, rows, cols) if amsr2 else
+                         scaled(need(f, f"Tb_Ch{ch}{pol}"), rows, cols_for(ch, cols)))
                     if t.shape != lat.shape:
                         raise GetError("bad_file", f"Tb_Ch{ch}{pol} {t.shape} vs positions {lat.shape}")
-                    rfi = rfi_mask(f, ch, pol, rows, cols)
+                    rfi = None if amsr2 else rfi_mask(f, ch, pol, rows, cols)
                     if rfi is not None and rfi.any():
                         t[rfi] = np.nan
                         print(f"  {name} GHz {pol}: {int(rfi.sum())} pixels with radio interference left out")
@@ -626,7 +705,7 @@ def read_pass(sftp, inst, p, area, chans, min_cover, max_mb):
                       data=data, cover=cover, low=low)
 
 
-def write_pass(r, p, area, out_dir):
+def write_pass(r, p, area, out_dir, inst):
     """Write the .nc and the .txt files of one pass. Each file is written under a
     .part name and gets its real name only when complete; never overwrites."""
     rows, cols, data, cover, times = r["rows"], r["cols"], r["data"], r["cover"], r["times"]
@@ -645,13 +724,13 @@ def write_pass(r, p, area, out_dir):
 
     when = r["when"] or p["t"]
     endings = [".nc"] + [f"_{k}.txt" for k in data]
-    stem = free_stem(os.path.join(out_dir, f"amsr3_{when:%Y%m%d_%H%M}_{p['dir']}"), endings)
+    stem = free_stem(os.path.join(out_dir, f"{inst['name'].lower()}_{when:%Y%m%d_%H%M}_{p['dir']}"), endings)
     parts = []
     try:
         part = stem + ".nc.part"
         parts.append(part)
         with h5py.File(part, "x") as g:              # "x": never overwrite
-            g.attrs["title"] = "AMSR3 L1B brightness temperatures over the area"
+            g.attrs["title"] = f"{inst['name']} L1B brightness temperatures over the area"
             g.attrs["source_file"] = r["src"]
             g.attrs["area"] = area.text()
             g.attrs["coverage_percent"] = round(r["low"] * 100, 1)
@@ -691,9 +770,9 @@ def write_pass(r, p, area, out_dir):
             part = f"{stem}_{name}.txt.part"
             parts.append(part)
             with open(part, "x", encoding="utf-8", newline="\n") as fh:
-                fh.write(f"# AMSR3 L1B  {r['src']}\n")
+                fh.write(f"# {inst['name']} L1B  {r['src']}\n")
                 fh.write(f"# {name} GHz; area: {area.text()}; covered {cover[name] * 100:.0f} %\n")
-                fh.write("# Tb in K, nan = missing or radio interference\n")
+                fh.write(f"# Tb in K, nan = {inst['missing']}\n")
                 fh.write("scan pixel time_utc lat lon Tb_V Tb_H\n")
                 for i, j in zip(*np.where(ins)):
                     t = times[i].strftime("%Y-%m-%dT%H:%M:%S") if times[i] else "nan"
@@ -718,7 +797,7 @@ def write_pass(r, p, area, out_dir):
 
 # -------------------------------------------------------------- run
 
-def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], out_dir=OUT_DIR,
+def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], out_dir=None,
         tries=3, wait=120, debug=False, host=HOST, port=22, host_key=HOST_KEY,
         max_mb=MAX_PASS_MB):
     """Download the area of every pass in `passes`.
@@ -730,6 +809,7 @@ def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], ou
     if not passes:
         print("No pass to download.")
         return out
+    out_dir = out_dir or inst["out"]
     check_inputs(user, key)
     if host_key:
         check_host_key(host, port, host_key)
@@ -750,7 +830,7 @@ def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], ou
                 try:
                     status, r = read_pass(s, inst, p, area, chans, min_cover, max_mb)
                     if status == "ok":
-                        rec.update(status="written", kind="", files=write_pass(r, p, area, out_dir))
+                        rec.update(status="written", kind="", files=write_pass(r, p, area, out_dir, inst))
                         print("  written " + ", ".join(os.path.basename(x) for x in rec["files"]))
                     else:
                         rec.update(status="skipped", kind=status, detail=r)
@@ -788,6 +868,8 @@ def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], ou
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--inst", choices=list(INSTRUMENTS), default="AMSR3",
+                    help="instrument (default AMSR3)")
     ap.add_argument("--user", help="G-Portal user name")
     ap.add_argument("--key", help="path to the private key (read only by ssh)")
     ap.add_argument("--start", required=True, help="first day, UTC (YYYY-MM-DD)")
@@ -797,12 +879,12 @@ def main():
                    help="area box, degrees (default Kara-Bogaz-Gol)")
     g.add_argument("--circle", nargs=3, type=float, metavar=("LON", "LAT", "KM"),
                    help="area circle: centre (degrees) and radius (km)")
-    inst = INSTRUMENTS["AMSR3"]
-    ap.add_argument("--channels", nargs="+", choices=list(inst["channels"]), default=inst["default"],
-                    help="frequencies, GHz (default 23.8 36.42)")
+    ap.add_argument("--channels", nargs="+", metavar="GHZ",
+                    help="frequencies, GHz (default 23.8 and 36.42 for AMSR3, 36.5 for AMSR2): "
+                         + "; ".join(f"{k}: {' '.join(v['channels'])}" for k, v in INSTRUMENTS.items()))
     ap.add_argument("--min-cover", type=float, default=90,
                     help="smallest part of the area with valid data, %% (5-100, default 90)")
-    ap.add_argument("--out-dir", default=OUT_DIR)
+    ap.add_argument("--out-dir", help="default data/amsr3_subsets or data/amsr2_subsets")
     ap.add_argument("--search-only", action="store_true", help="list the passes and stop (no login)")
     ap.add_argument("--tries", type=int, default=3, help="connection tries (default 3)")
     ap.add_argument("--wait", type=int, default=120, help="seconds between tries (default 120)")
@@ -811,6 +893,11 @@ def main():
     ap.add_argument("--debug", action="store_true", help="let ssh print its connection steps")
     a = ap.parse_args()
 
+    inst = INSTRUMENTS[a.inst]
+    chans = list(dict.fromkeys(a.channels or inst["default"]))
+    unknown = [c for c in chans if c not in inst["channels"]]
+    if unknown:
+        sys.exit(f"{a.inst} has no channel {', '.join(unknown)}; choose from: {' '.join(inst['channels'])}")
     if not 5 <= a.min_cover <= 100:
         sys.exit("--min-cover must be 5-100")
     if a.tries < 1 or a.wait < 0 or a.max_mb <= 0:
@@ -833,7 +920,7 @@ def main():
             return
         if not (a.user and a.key):
             sys.exit("--user and --key are needed to download (or use --search-only)")
-        res = run(a.user, a.key, area, a.channels, a.min_cover, passes, inst, a.out_dir,
+        res = run(a.user, a.key, area, chans, a.min_cover, passes, inst, a.out_dir,
                   a.tries, a.wait, a.debug, max_mb=a.max_mb)
     except GetError as e:
         sys.exit(f"\nSTOPPED: {why(e.kind)}\n\nTechnical details:\n{e.detail}")

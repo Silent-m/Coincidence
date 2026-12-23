@@ -7,7 +7,7 @@ Run from the project folder:
 Only the pair search (JAXA catalogue), the GMI search (JAXA or NASA catalogue) and
 the Download tab (catalogue and SFTP) use the internet; the rest only reads files
 already in the folder. Files written: a new CSV after each pair or GMI search, a map
-PNG on request, and the downloaded areas in the folder data/amsr3_subsets. Data and results are looked
+PNG on request, and the downloaded areas in data/amsr3_subsets or data/amsr2_subsets. Data and results are looked
 for in their subfolders (see paths.py) and at the top of the project folder. A
 file that exists is never overwritten (_2, _3 ... are added to the name).
 """
@@ -43,6 +43,7 @@ st.set_page_config(
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))  # data and results are looked for here
+FIRST_DATA = dt.date(2012, 7, 1)  # earliest day in the date fields: AMSR2 data start in July 2012
 
 
 def files(pattern, *kinds):
@@ -119,6 +120,43 @@ def _show_result(res):
                                f"    {r['detail']}" for r in by["failed"]), language=None)
 
 
+def _keep(tab, what, *args):
+    """Remember the last message of a tab, so that it stays when the page is redrawn
+    (for example after a language switch). what: "result", "stop" or a text name in L."""
+    st.session_state[f"_msg_{tab}"] = (what, args)
+
+
+def _show_kept(tab):
+    """Show the remembered message of a tab in the current language."""
+    what, args = st.session_state.get(f"_msg_{tab}", ("", ()))
+    if what == "result":
+        _show_result(*args)
+    elif what == "stop":
+        _show_stop(*args)
+    elif what:
+        st.success(L[what](*args))
+
+
+def date_inputs(prefix, first, last):
+    """First and last day, same fields in every tab (keys start with prefix), as in Lerma.
+    first, last: the days shown at the start. Returns the two chosen days."""
+    k0, k1 = f"{prefix}_d0", f"{prefix}_d1"
+    st.session_state.setdefault(k0, first)
+    st.session_state.setdefault(k1, last)
+
+    # Setting the first day also sets the last day to the same date, so a forgotten
+    # last day cannot turn into a long search; it can still be changed afterwards.
+    def _sync_last():
+        st.session_state[k1] = st.session_state[k0]
+
+    # Streamlit's own lower limit is only ten years back
+    c1, c2 = st.columns(2)
+    d0 = c1.date_input(L["get_start"], format="DD/MM/YYYY", min_value=FIRST_DATA, key=k0,
+                       on_change=_sync_last)
+    d1 = c2.date_input(L["get_end"], format="DD/MM/YYYY", min_value=FIRST_DATA, key=k1)
+    return d0, d1
+
+
 def area_inputs(prefix):
     """Rectangle or circle, same fields in every tab (keys start with prefix).
     Returns the area, or None (with a message) if the numbers do not make an area."""
@@ -150,6 +188,24 @@ with st.sidebar:
                          label_visibility="collapsed", key="_lang_sel")
     _L = "ru" if _lang == "Русский" else "en"
     L = _T[_L]   # shorthand accessor
+    # Calendar of st.date_input: Streamlit takes the month names and the first day of
+    # the week from the browser language and has no parameter for it, so that language
+    # is set from the interface language (same as Lerma). The resize event makes
+    # Streamlit read it again at once. The style hides the empty element.
+    st.html(f"""<span class="coin-cal-locale"></span>
+<style>.stElementContainer:has(.coin-cal-locale) {{display: none;}}</style>
+<script>
+(function () {{
+  var loc = "{'ru-RU' if _L == 'ru' else 'en-GB'}";
+  try {{
+    Object.defineProperty(navigator, "language",
+      {{get: function () {{ return loc; }}, configurable: true}});
+    window[Symbol.for("react-aria.i18n.locale")] = loc;
+    window.dispatchEvent(new Event("languagechange"));
+    window.dispatchEvent(new Event("resize"));
+  }} catch (e) {{}}
+}})();
+</script>""", unsafe_allow_javascript=True)
     st.markdown("---")
     st.caption(f"Coincidence {VERSION}")
     st.caption(L["folder"](HERE))
@@ -210,16 +266,13 @@ with tab_pairs:
     st.caption(L["pairs_help"])
     with st.expander(L["ps_title"], expanded=not files("*pairs*.csv", "pairs")):
         st.caption(L["ps_help"])
-        c1, c2 = st.columns(2)
-        p0 = c1.date_input(L["get_start"], value=dt.date(2025, 8, 11), format="YYYY-MM-DD",
-                           key="ps_d0")
-        p1 = c2.date_input(L["get_end"], value=dt.datetime.now(dt.timezone.utc).date(),
-                           format="YYYY-MM-DD", key="ps_d1")
+        p0, p1 = date_inputs("ps", dt.date(2025, 8, 11), dt.datetime.now(dt.timezone.utc).date())
         ps_area = area_inputs("ps")
         ps_cover = st.slider(L["ps_cover"], 5, 100, 90, step=5, key="ps_cover")
         if p1 < p0:
             st.error(L["get_bad_dates"])
         if st.button(L["ps_search"], disabled=ps_area is None or p1 < p0, key="ps_btn"):
+            st.session_state.pop("_msg_pairs", None)
             start = dt.datetime(p0.year, p0.month, p0.day, tzinfo=dt.timezone.utc)
             end = dt.datetime(p1.year, p1.month, p1.day, tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
             with st.spinner(L["ps_running"]):
@@ -230,11 +283,12 @@ with tab_pairs:
                             paths.new(f"amsr2_amsr3_pairs_{p0:%Y%m%d}_{p1:%Y%m%d}.csv", "pairs"),
                             pairs, ps_area)
                     st.session_state["pairs_file"] = os.path.relpath(out, HERE)  # show the new file
-                    st.success(L["ps_saved"](os.path.relpath(out, HERE), len(pairs)))
+                    _keep("pairs", "ps_saved", os.path.relpath(out, HERE), len(pairs))
                 except SystemExit as e:     # get_json stops after its tries
-                    _show_stop("catalogue", str(e))
+                    _keep("pairs", "stop", "catalogue", str(e))
                 except OSError as e:
-                    _show_stop("write", f"{type(e).__name__}: {e}")
+                    _keep("pairs", "stop", "write", f"{type(e).__name__}: {e}")
+    _show_kept("pairs")
     names = files("*pairs*.csv", "pairs")
     if not names:
         st.info(L["no_files"]("*pairs*.csv"))
@@ -289,10 +343,7 @@ with tab_gmi:
         src = ["jaxa", "nasa"][gmi_src]
         st.caption(L["gs_help"](src.upper()))
         today = dt.datetime.now(dt.timezone.utc).date()
-        c1, c2 = st.columns(2)
-        g0 = c1.date_input(L["get_start"], value=today - dt.timedelta(days=30),
-                           format="YYYY-MM-DD", key="gs_d0")
-        g1 = c2.date_input(L["get_end"], value=today, format="YYYY-MM-DD", key="gs_d1")
+        g0, g1 = date_inputs("gs", today - dt.timedelta(days=30), today)
         gs_area = area_inputs("gs")
         gs_cover = st.slider(L["gs_cover"], 0, 100, 50, step=5, key="gs_cover")
         c1, c2 = st.columns([2, 1])
@@ -303,6 +354,7 @@ with tab_gmi:
         if g1 < g0:
             st.error(L["get_bad_dates"])
         if st.button(L["get_search"], disabled=gs_area is None or g1 < g0, key="gs_btn"):
+            st.session_state.pop("_msg_gmi", None)
             rows = None
             with st.spinner(L["gs_running"](src.upper())):
                 try:
@@ -313,16 +365,17 @@ with tab_gmi:
                         rows = gmi_search.find_passes(gs_area, g0, g1, src, min_cover=gs_cover,
                                                       pairs=pairs, max_gap=gs_gap)
                 except SystemExit as e:     # JAXA's catalogue: get_json stops after its tries
-                    _show_stop("catalogue", str(e))
+                    _keep("gmi", "stop", "catalogue", str(e))
                 except Exception as e:      # NASA's library has many kinds of errors
-                    _show_stop("nasa" if src == "nasa" else "other", f"{type(e).__name__}: {e}")
+                    _keep("gmi", "stop", "nasa" if src == "nasa" else "other", f"{type(e).__name__}: {e}")
             if rows is not None:
                 try:
                     out = gmi_search.write_passes(f"gmi_passes_{g0:%Y%m%d}_{g1:%Y%m%d}.csv", rows)
                     st.session_state["gmi_file"] = os.path.relpath(out, HERE)  # show the new file
-                    st.success(L["gs_saved"](os.path.relpath(out, HERE), len(rows)))
+                    _keep("gmi", "gs_saved", os.path.relpath(out, HERE), len(rows))
                 except OSError as e:
-                    _show_stop("write", f"{type(e).__name__}: {e}")
+                    _keep("gmi", "stop", "write", f"{type(e).__name__}: {e}")
+    _show_kept("gmi")
     names = files("gmi_passes*.csv", "gmi_passes")
     if not names:
         st.info(L["no_files"]("gmi_passes*.csv"))
@@ -479,28 +532,30 @@ with tab_get:
     inst_key = st.selectbox(L["get_inst"], list(amsr3_get.INSTRUMENTS), key="get_inst",
                             format_func=lambda k: amsr3_get.INSTRUMENTS[k]["label"])
     inst = amsr3_get.INSTRUMENTS[inst_key]
-    c1, c2 = st.columns(2)
-    d0 = c1.date_input(L["get_start"], value=dt.date(2025, 9, 18), format="YYYY-MM-DD",
-                       key="get_d0")
-    d1 = c2.date_input(L["get_end"], value=dt.date(2025, 9, 18), format="YYYY-MM-DD",
-                       key="get_d1")
+    d0, d1 = date_inputs("get", dt.date(2025, 9, 18), dt.date(2025, 9, 18))
     area = area_inputs("get")
     cover = st.slider(L["get_cover"], 5, 100, 90, step=5, key="get_cover")
     chans = st.multiselect(L["get_chans"], list(inst["channels"]), default=inst["default"],
-                           format_func=L["ghz"], key="get_chans")
+                           format_func=L["ghz"], key=f"get_chans_{inst_key}")
+    if inst_key == "AMSR2":
+        st.caption(L["get_amsr2"])
     cu, ck = st.columns(2)
     user = cu.text_input(L["get_user"], key="get_user")
     keyfile = ck.text_input(L["get_key"], help=L["get_key_help"], key="get_keyfile")
     keyfile = keyfile.strip().strip('"')  # Windows "Copy as path" adds quotes
-    out_dir = amsr3_get.OUT_DIR
+    out_dir = inst["out"]
     st.caption(L["get_out"](out_dir))
 
     if d1 < d0:
         st.error(L["get_bad_dates"])
     ok = area is not None and d1 >= d0
     search_id = (inst_key, d0, d1, area.text() if area else "")
+    if st.session_state.get("_get_id") != search_id:  # other settings: the old message is out of date
+        st.session_state["_get_id"] = search_id
+        st.session_state.pop("_msg_get", None)
 
     if st.button(L["get_search"], disabled=not ok, key="get_search_btn"):
+        st.session_state.pop("_msg_get", None)
         start = dt.datetime(d0.year, d0.month, d0.day, tzinfo=dt.timezone.utc)
         end = dt.datetime(d1.year, d1.month, d1.day, tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
         with st.spinner(L["get_searching"]):
@@ -509,7 +564,7 @@ with tab_get:
                     passes = amsr3_get.find_passes(inst, area, start, end)
                 st.session_state["_get_found"] = (search_id, passes)
             except amsr3_get.GetError as e:
-                _show_stop(e.kind, e.detail)
+                _keep("get", "stop", e.kind, e.detail)
 
     found = st.session_state.get("_get_found")
     if found and found[0] != search_id:
@@ -530,13 +585,15 @@ with tab_get:
             if not ready:
                 st.caption(L["get_need"])
             if st.button(L["get_go"], type="primary", disabled=not ready, key="get_go_btn"):
+                st.session_state.pop("_msg_get", None)
                 with st.spinner(L["get_running"]):
                     try:
                         with contextlib.redirect_stdout(_LiveLog(st.empty())):
                             res = amsr3_get.run(user, keyfile, area, chans, cover, passes,
                                                 inst, out_dir)
-                        _show_result(res)
+                        _keep("get", "result", res)
                     except amsr3_get.GetError as e:  # nothing could be done at all
-                        _show_stop(e.kind, e.detail)
+                        _keep("get", "stop", e.kind, e.detail)
                     except Exception as e:           # not foreseen: still say what happened
-                        _show_stop("other", f"{type(e).__name__}: {e}")
+                        _keep("get", "stop", "other", f"{type(e).__name__}: {e}")
+    _show_kept("get")

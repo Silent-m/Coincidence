@@ -26,7 +26,7 @@ Version 0.1.0 (December 2026). Each version is also a git tag (`v0.1.0`).
   (`--circle LON LAT KM`). `--min-cover` keeps only overpasses that cover at
   least this percentage of the area, judged from the swath outline in the
   catalogue. Standard library only.
-- **`amsr3_get.py`** — downloads AMSR3 L1B data over an area through SFTP
+- **`amsr3_get.py`** — downloads AMSR3 or AMSR2 (`--inst AMSR2`) L1B data over an area through SFTP
   (JAXA G-Portal): only the scans, pixels and channels over the area, never
   whole files. Same area options; `--min-cover` is judged here from the real
   pixels. Writes one `.nc` per pass and one `.txt` per frequency.
@@ -98,7 +98,7 @@ kept in subfolders:
 | Folder | Contents |
 |---|---|
 | `data/amsr2`, `data/amsr3` | AMSR2 and AMSR3 files |
-| `data/amsr3_subsets` | area subsets written by `amsr3_get.py` |
+| `data/amsr3_subsets`, `data/amsr2_subsets` | area subsets written by `amsr3_get.py` |
 | `data/modis`, `data/viirs` | infrared files |
 | `data/gmi` | GMI files |
 | `data/shoreline` | shoreline files |
@@ -140,7 +140,7 @@ The interface can be used from this computer only. Tabs:
   L1B), optionally compared with a pairs list (needs the internet; the new list
   goes to `results/gmi_passes`), and the saved lists. "Advanced settings" in the
   sidebar chooses the catalogue: JAXA (default) or NASA.
-- **Download** — AMSR3 area download over SFTP (as `amsr3_get.py`). The
+- **Download** — AMSR3 or AMSR2 area download over SFTP (as `amsr3_get.py`). The
   user name and key file are typed each time and never stored.
 - **Map** — AMSR3, AMSR2 or GMI map from a local file, with a choice of
   channels. The colours go from violet (cold) to red (warm); two handles per
@@ -170,6 +170,7 @@ python icesat2.py --lat 41.3 --lon 53.6 --pairs pairs.csv --all-pairs
 python gmi_search.py --box 52.3 55.2 40.2 42.7 --start 2025-09-01 --end 2025-10-31 --pairs pairs.csv --all-pairs
 python amsr3_get.py --start 2025-09-18 --search-only
 python amsr3_get.py --start 2025-09-18 --user NAME --key "C:\keys\privatekey.key"
+python amsr3_get.py --inst AMSR2 --start 2025-09-18 --user NAME --key "C:\keys\privatekey.key"
 python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"
 python bathy_line.py --lang ru
 python amsr3_map.py --nc GGWAM3_202510190831A033_S1BTBBGAZ01A26155.nc --lang ru

@@ -121,6 +121,8 @@ _T = {
   "get_radius":   "Radius, km",
   "get_cover":    "Smallest part of the area that must have data, %",
   "get_chans":    "Channels",
+  "get_amsr2":    ("AMSR2 needs more traffic than AMSR3: about 5–7 MB per pass for two channels. "
+                   "Pixels with radio interference are not marked."),
   "ghz":          lambda f: f"{f} GHz",
   "get_user":     "G-Portal user name",
   "get_key":      "Private key file (full path)",
@@ -168,7 +170,7 @@ _T = {
       "timeout":      "The JAXA server did not answer for 60 s. Try again later.",
       "bad_name":     "The catalogue gave an unexpected file name; it was not used.",
       "not_found":    "The file is not on the SFTP server (moved, or not published yet).",
-      "bad_file":     "The file could not be read as an AMSR3 L1B file.",
+      "bad_file":     "The file could not be read as an L1B file of this instrument.",
       "too_much":     "This pass would need too much traffic; it was stopped.",
       "write":        "The result could not be written (disk full, or no permission in the folder).",
   }.get(kind, "Unexpected error: see the technical details."),
@@ -203,7 +205,7 @@ _T = {
       "the smallest covered part of the area and the channels. \"Search passes\" lists "
       "the passes; \"Download the area\" reads only the area and the chosen channels "
       "from each file on the JAXA server and writes a small .nc file and one .txt file "
-      "per frequency to the folder data\\amsr3_subsets. A pass is skipped if less of the area "
+      "per frequency to the folder data\\amsr3_subsets or data\\amsr2_subsets. A pass is skipped if less of the area "
       "has data than you asked for.\n\n"
       "**🗺️ Map.** Choose the instrument (AMSR3, AMSR2 or GMI), the channels, a file, a track "
       "and the map area, then click \"Draw map\". \"Save PNG\" writes the picture to the "
@@ -355,6 +357,8 @@ _T = {
   "get_radius":   "Радиус, км",
   "get_cover":    "Наименьшая часть района с данными, %",
   "get_chans":    "Каналы",
+  "get_amsr2":    ("Для AMSR2 нужно больше трафика, чем для AMSR3: около 5–7 МБ на пролёт для двух "
+                   "каналов. Пиксели с радиопомехами не отмечены."),
   "ghz":          lambda f: f"{f.replace('.', ',')} ГГц",
   "get_user":     "Имя пользователя G-Portal",
   "get_key":      "Файл закрытого ключа (полный путь)",
@@ -403,7 +407,7 @@ _T = {
       "timeout":      "Сервер JAXA не отвечал 60 с. Попробуйте позже.",
       "bad_name":     "Каталог выдал необычное имя файла; оно не использовано.",
       "not_found":    "Файла нет на сервере SFTP (перемещён или ещё не опубликован).",
-      "bad_file":     "Файл не удалось прочитать как файл AMSR3 L1B.",
+      "bad_file":     "Файл не удалось прочитать как файл L1B этого прибора.",
       "too_much":     "Для этого пролёта нужно слишком много трафика; он остановлен.",
       "write":        "Результат не удалось записать (диск заполнен или нет прав на папку).",
   }.get(kind, "Непредвиденная ошибка: см. технические подробности."),
@@ -439,7 +443,7 @@ _T = {
       "наименьшую покрытую часть района и каналы. «Найти пролёты» показывает пролёты; "
       "«Загрузить район» читает из каждого файла на сервере JAXA только район и выбранные "
       "каналы и записывает небольшой файл .nc и по одному файлу .txt на частоту в папку "
-      "data\\amsr3_subsets. Пролёт пропускается, если данных в районе меньше, чем задано.\n\n"
+      "data\\amsr3_subsets или data\\amsr2_subsets. Пролёт пропускается, если данных в районе меньше, чем задано.\n\n"
       "**🗺️ Карта.** Выберите прибор (AMSR3, AMSR2 или GMI), каналы, файл, трек и район "
       "карты, затем нажмите «Построить карту». «Сохранить PNG» записывает картинку в "
       "папку results\\maps. Если выбран трек, под картой появляется картинка глубин: "

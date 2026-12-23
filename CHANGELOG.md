@@ -17,6 +17,10 @@ What changed for users, newest first.
 - If the saved list of ICESat-2 results (`icesat2_cache.json`) cannot be read, `icesat2.py` stops and leaves the file as it is.
 
 ### Fixed
+- Searches in JAXA's catalogue: an incomplete reply now stops the search with a message. Before, passes could be missing without a warning.
+- ICESat-2 bottom test (`bathy_test.py`): the water surface is measured over water only and follows its slope along the track. Before, flat land could be taken for water, and depths were shifted by up to some tenths of a metre.
+- MODIS / VIIRS maps (`modis_map.py`): files from different satellites or passes are no longer mixed in one picture; the script stops with a message. The VIIRS land temperature map says which pixel quality it shows, and `--best-only` shows only the best pixels.
+- A circle south of the equator or west of Greenwich is described with S and W.
 - GMI search: passes just after midnight are no longer missed, and only passes inside the chosen days are listed.
 - Maps with an ICESat-2 track are drawn much faster.
 - A damaged data file gives a clear message in the Map tab.

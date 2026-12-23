@@ -8,6 +8,9 @@ Inputs (local files, opened read-only; any of them can be "none"):
 VIIRS: --lst VNP21 / VJ121 / VJ221 (750 m, netCDF4) and --sst VIIRS L2P; --wv is not used.
 The last two maps are then taken from the land temperature file: the water vapour it used
 (MERRA-2 weather model, not measured) and the view angle.
+The VIIRS land temperature has a quality mark for each pixel, best or nominal. Both are drawn;
+--best-only leaves the nominal ones out.
+All files must be from the same satellite and the same pass; if not, the script stops.
 The temperature maps share one colour scale. Grey = no value (cloud, or not produced).
 Prints medians in three small test areas (middle of the bay, open Caspian, desert).
 Output: modis_<terra|aqua>_<YYYYMMDD_HHMM>.png or viirs_<snpp|noaa20|noaa21>_<YYYYMMDD_HHMM>.png
@@ -38,6 +41,7 @@ SHORE_COLOR = "black"
 TRACK_COLOR = "#e8590c"
 TAI93 = datetime(1993, 1, 1) - timedelta(seconds=10)  # MODIS time: seconds since 1993 (TAI), 10 leap s
 GHRSST0 = datetime(1981, 1, 1)  # L2P time: seconds since 1981 (GHRSST standard)
+SAME_PASS = timedelta(minutes=15)  # files of one pass start closer than this; the next pass is ~100 min later
 VIIRS_DATA = "VIIRS_Swath_LSTE/Data Fields/"
 VIIRS_GEO = "VIIRS_Swath_LSTE/Geolocation Fields/"
 # first letters of a file name (or the L2P sensor name) -> satellite
@@ -54,7 +58,8 @@ ZONES = {
 
 TEXT = {
     "en": {
-        "lst": "Land temperature ({p}, {res})",
+        "lst": "Land temperature ({p}, {res}{q})",
+        "q_all": ", best + nominal quality", "q_best": ", best quality only",
         "sst": "Water temperature (L2P {kind}, {res}, quality ≥ {q})",
         "skin_w": "skin", "subskin_w": "subskin", "km1": "1 km", "m750": "750 m",
         "pwv": "Total water vapour ({p}: MERRA-2 weather model, not measured)",
@@ -71,7 +76,8 @@ TEXT = {
         "missing": "file not given",
     },
     "ru": {
-        "lst": "Температура суши ({p}, {res})",
+        "lst": "Температура суши ({p}, {res}{q})",
+        "q_all": ", лучшее + номинальное качество", "q_best": ", только лучшее качество",
         "sst": "Температура воды (L2P, {kind}, {res}, качество ≥ {q})",
         "skin_w": "скин-слой", "subskin_w": "под скин-слоем", "km1": "1 км", "m750": "750 м",
         "pwv": "Влагосодержание атмосферы ({p}: модель MERRA-2, не измерение)",
@@ -167,6 +173,7 @@ def read_lst(path, box):
     clat, clon = hdf_read(sd, "Latitude"), hdf_read(sd, "Longitude")
     b = block(clat, clon, box)
     if b is None:
+        sd.end()
         return None
     nr, nc = sd.select("LST").info()[2]
     r0, r1 = 5 * b[0].start, min(5 * b[0].stop, nr)
@@ -180,10 +187,11 @@ def read_lst(path, box):
     return lon, lat, lst
 
 
-def read_viirs_lst(path, box):
+def read_viirs_lst(path, box, best_only=False):
     """VNP21 / VJ121 / VJ221 land temperature (K) on 750 m pixels, plus two more maps from the
     same file: the water vapour the product used (MERRA-2 weather model, cm -> kg/m2) and the
-    view angle (degrees). Prints how many pixels have a value, by surface type."""
+    view angle (degrees). Prints how many pixels have a value, by surface type.
+    Only pixels of best and nominal quality are kept (best_only: only best)."""
     W, E, S, N = box
     with h5py.File(path, "r") as f:
         lat, lon = h5_read(f, VIIRS_GEO + "latitude"), h5_read(f, VIIRS_GEO + "longitude")
@@ -204,6 +212,8 @@ def read_viirs_lst(path, box):
     for code, name in ((0, "land"), (1, "sea"), (2, "inland water")):
         m = on_map & (surf == code)
         print(f"   {name}: {({q: int((m & (qc == q)).sum()) for q in range(4)})}")
+    print("   medians, best quality only: " + medians_text(lon, lat, np.where(qc == 0, lst, np.nan)))
+    lst[qc > (0 if best_only else 1)] = np.nan
     return lon, lat, lst, pwv, view
 
 
@@ -246,6 +256,7 @@ def read_wv(path, box):
     lat, lon = hdf_read(sd, "Latitude"), hdf_read(sd, "Longitude")
     b = block(lat, lon, box, margin=0.0)
     if b is None:
+        sd.end()
         return None
     skin = hdf_read(sd, "Skin_Temperature", *b)
     wv = hdf_read(sd, "Water_Vapor", *b) * 10.0  # 1 cm = 10 kg/m2
@@ -277,6 +288,11 @@ def zone_medians(lon, lat, val):
     return out
 
 
+def medians_text(lon, lat, val):
+    return ", ".join(f"{z} {v:.1f} ({n} px)" if v is not None else f"{z} -"
+                     for z, (v, n) in zone_medians(lon, lat, val).items())
+
+
 def granule_info(*paths):
     """Satellite, instrument, product names and start time from the file names."""
     sat, inst, when, prod = "", "MODIS", None, {}
@@ -299,6 +315,25 @@ def granule_info(*paths):
     return sat, inst, when, prod
 
 
+def check_same_pass(*files):
+    """Stop if the files are from different satellites or different passes (told from the file names)."""
+    first = None
+    for p in files:
+        if p == "none":
+            continue
+        name = os.path.basename(p)
+        sat, _, start, _ = granule_info(p)
+        if start is None:
+            print(f"Note: satellite and time cannot be told from the name {name}; not checked against the other files.")
+        elif first is None:
+            first = name, sat, start
+        elif sat != first[1] or abs(start - first[2]) > SAME_PASS:
+            raise SystemExit(f"These files are not from the same pass, no map drawn:\n"
+                             f"  {first[0]}  ({first[1]}, {first[2]:%Y-%m-%d %H:%M} UTC)\n"
+                             f"  {name}  ({sat}, {start:%Y-%m-%d %H:%M} UTC)\n"
+                             f'Give files of one pass, or "none" for a file you do not have (--lst, --sst, --wv).')
+
+
 def draw(ax, fig, lon, lat, val, cmap, vmin, vmax, label):
     ok = np.isfinite(lon) & np.isfinite(lat)
     if ok.all():
@@ -309,16 +344,21 @@ def draw(ax, fig, lon, lat, val, cmap, vmin, vmax, label):
     fig.colorbar(im, ax=ax, shrink=0.85, label=label)
 
 
-def draw_map(lst_path, sst_path, wv_path, shore_path, track_path, box, min_ql=4, lang="en"):
+def draw_map(lst_path, sst_path, wv_path, shore_path, track_path, box, min_ql=4, lang="en",
+             best_only=False):
     W, E, S, N = box
     T, MT = TEXT.get(lang, TEXT["en"]), MAP_TEXT.get(lang, MAP_TEXT["en"])
     given = lambda p: p and p.lower() != "none" and os.path.exists(p)
+    lst_path, sst_path, wv_path = (p if given(p) else "none" for p in (lst_path, sst_path, wv_path))
     sat, inst, when, prod = granule_info(lst_path, sst_path, wv_path)
     viirs = inst == "VIIRS"
     if viirs:
         wv_path = "none"  # VIIRS has no such file; the last two maps come from the land temperature file
+    check_same_pass(lst_path, sst_path, wv_path)
 
-    lst = (read_viirs_lst if viirs else read_lst)(lst_path, box) if given(lst_path) else None
+    lst = None
+    if given(lst_path):
+        lst = read_viirs_lst(lst_path, box, best_only) if viirs else read_lst(lst_path, box)
     sst = read_sst(sst_path, box, min_ql) if given(sst_path) else None
     wv = read_wv(wv_path, box) if given(wv_path) else None
     night = None
@@ -337,8 +377,9 @@ def draw_map(lst_path, sst_path, wv_path, shore_path, track_path, box, min_ql=4,
 
     res = T["m750" if viirs else "km1"]
     p_lst = prod.get(lst_path, "VJ121" if viirs else "MxD11_L2")
+    quality = T["q_best" if best_only else "q_all"] if viirs else ""
     panels = [
-        ("lst", T["lst"].format(p=p_lst, res=res), lst and lst[:3], "t"),
+        ("lst", T["lst"].format(p=p_lst, res=res, q=quality), lst and lst[:3], "t"),
         ("sst", T["sst"].format(kind=T["subskin_w" if viirs else "skin_w"], res=res, q=min_ql),
          sst and sst[:3], "t"),
     ]
@@ -362,9 +403,7 @@ def draw_map(lst_path, sst_path, wv_path, shore_path, track_path, box, min_ql=4,
         m = (lon >= W) & (lon <= E) & (lat >= S) & (lat <= N) & np.isfinite(val)
         if m.any():
             print(f"{key}: {int(m.sum())} pixels with a value on the map, {np.min(val[m]):.1f}-{np.max(val[m]):.1f}")
-            zm = zone_medians(lon, lat, val)
-            print("   medians: " + ", ".join(f"{z} {v:.1f} ({n} px)" if v is not None else f"{z} -"
-                                            for z, (v, n) in zm.items()))
+            print("   medians: " + medians_text(lon, lat, val))
             if kind == "t":
                 temps.append(val[m])
         else:
@@ -425,6 +464,8 @@ def main():
                     metavar=("W", "E", "S", "N"), help="map area, degrees")
     ap.add_argument("--min-ql", type=int, default=4, choices=range(6),
                     help="lowest L2P quality level shown (5 = best; default 4)")
+    ap.add_argument("--best-only", action="store_true",
+                    help="VIIRS land temperature: show only pixels of best quality")
     ap.add_argument("--out", help="output PNG (default modis_<sat>_<date>_<time>.png)")
     ap.add_argument("--lang", choices=["en", "ru"], default="en",
                     help="language of the text in the picture")
@@ -432,7 +473,7 @@ def main():
     sat = ("modis", "viirs")
     fig, out = draw_map(paths.find(a.lst, *sat), paths.find(a.sst, *sat), paths.find(a.wv, *sat),
                         paths.find(a.shore, "shoreline"), paths.find(a.track, "bathy"),
-                        a.box, a.min_ql, a.lang)
+                        a.box, a.min_ql, a.lang, a.best_only)
     save_png(fig, paths.new(a.out or out, "maps"))
 
 

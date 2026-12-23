@@ -23,6 +23,9 @@ Water/land border: taken per beam from the ATL13 segment latitudes (ATL13 has
 segments only over water; gaps < 0.02 deg are bridged).  The profile shades the
 water stretches and marks each border inside the box with a dashed line; the
 photon CSV gets a column over_water (1/0, empty if ATL13 gave nothing).
+The water surface is measured from the photons over ATL13 water only, piece by
+piece along the track (it is not level in ellipsoidal heights).  Without ATL13
+water one level is taken for the whole box, and flat land can be mistaken for it.
 Heights are ellipsoidal (h_ph) and NOT corrected for refraction: a bottom
 return appears about 1.34 times deeper than it is (true depth ~ 0.75 x apparent).
 Uses the same Earthdata login and the same NASA-host check as icesat2.py.
@@ -43,6 +46,8 @@ from icesat2 import BEAMS, RUN_GAP, TIMEOUT, data_url, open_remote
 KEYS = ("bottom", "depth", "subsurface", "kd")   # ATL13 variable names to look for
 WINDOW = (-25.0, 8.0)   # default plotted heights relative to the water surface, m
 WATER_GAP = 0.02        # deg; gaps between ATL13 segments shorter than this are bridged
+PIECE = 0.05            # deg latitude; the water surface is measured per piece
+PIECE_MIN = 50          # photons a piece needs for its own level
 EDGE_MARGIN = 0.005     # deg; stretch ends this close to the box edge are not a shore
 COLOR_SIGNAL, COLOR_OTHER, WATER_FILL = "#257de0", "#c2c2c2", "#eaf2fc"
 INK, INK2, GRID = "#191919", "#666666", "#e7e7e7"
@@ -170,11 +175,36 @@ def atl03_photons(f, box):
 
 
 def water_level(h, cf):
-    """Most common height of the high-confidence photons (0.1 m bins): the flat
-    water surface, even when the box also holds land at other heights."""
+    """Most common height of the high-confidence photons (0.1 m bins)."""
     x = h[cf >= 4] if (cf >= 4).sum() >= 20 else h
     c, e = np.histogram(x, np.arange(x.min(), x.max() + 0.2, 0.1))
     return float(np.median(x[(x >= e[c.argmax()] - 0.5) & (x <= e[c.argmax()] + 0.6)]))
+
+
+def water_surface(la, h, cf, stretches):
+    """Height of the water surface at each photon, and True if it was measured over ATL13
+    water. Each stretch has its own levels, one per PIECE, joined by straight lines; between
+    the stretches (land) the line runs from one water body to the next."""
+    surf = np.full(la.size, np.nan)
+    piece = np.floor(la / PIECE)
+    all_c, all_l = [], []
+    for lo, hi in stretches:
+        on = (la >= lo) & (la <= hi)
+        c, l = [], []
+        for k in np.unique(piece[on]):
+            m = on & (piece == k)
+            if m.sum() >= PIECE_MIN:
+                c.append(float(np.median(la[m])))
+                l.append(water_level(h[m], cf[m]))
+        if c:
+            surf[on] = np.interp(la[on], c, l)
+            all_c += c
+            all_l += l
+    if not all_c:
+        return np.full(la.size, water_level(h, cf)), False
+    rest = np.isnan(surf)
+    surf[rest] = np.interp(la[rest], all_c, all_l)
+    return surf, True
 
 
 def plot(photons, title, path, window=WINDOW, water=None, lat_lim=(-90.0, 90.0)):
@@ -184,10 +214,10 @@ def plot(photons, title, path, window=WINDOW, water=None, lat_lim=(-90.0, 90.0))
     fig, axes = plt.subplots(len(photons), 1, figsize=(10, 3.2 * len(photons)), sharex=True, squeeze=False)
     rows = []
     for ax, (b, (la, h, cf)) in zip(axes[:, 0], photons.items()):
-        surf = water_level(h, cf)
+        st = (water or {}).get(b, [])
+        surf, over_water = water_surface(la, h, cf, st)
         win = (h >= surf + window[0]) & (h <= surf + window[1])
         sig = win & (cf >= 3)
-        st = (water or {}).get(b, [])
         ow = np.zeros(la.size, bool)
         for i, (lo, hi) in enumerate(st):
             ax.axvspan(lo, hi, color=WATER_FILL, lw=0, zorder=0, label="water (ATL13)" if i == 0 else None)
@@ -196,9 +226,9 @@ def plot(photons, title, path, window=WINDOW, water=None, lat_lim=(-90.0, 90.0))
             ax.axvline(x, color=INK2, ls="--", lw=0.8)
             ax.text(x, window[1], f"water/land {x:.3f}° ", rotation=90, va="top", ha="right",
                     fontsize=7, color=INK2)
-        ax.scatter(la[win & ~sig], h[win & ~sig] - surf, s=2, c=COLOR_OTHER, linewidths=0,
+        ax.scatter(la[win & ~sig], (h - surf)[win & ~sig], s=2, c=COLOR_OTHER, linewidths=0,
                    label="other photons")
-        ax.scatter(la[sig], h[sig] - surf, s=3, c=COLOR_SIGNAL, linewidths=0,
+        ax.scatter(la[sig], (h - surf)[sig], s=3, c=COLOR_SIGNAL, linewidths=0,
                    label="signal (confidence 3-4)")
         ax.axhline(0, color=INK2, lw=0.8)
         ax.set_ylim(*window)
@@ -209,10 +239,14 @@ def plot(photons, title, path, window=WINDOW, water=None, lat_lim=(-90.0, 90.0))
         ax.set_ylabel("height above surface, m", color=INK2)
         below = int((sig & (h < surf - 1.0)).sum())
         ax.set_title(f"{b}: {la.size} photons, {int(sig.sum())} signal in window, "
-                     f"{below} signal more than 1 m below the surface", fontsize=9, color=INK, loc="left")
-        rows += [(b, f"{a:.6f}", f"{x:.3f}", f"{x - surf:.3f}", int(c), int(o) if st else "")
-                 for a, x, c, o in zip(la[win], h[win], cf[win], ow[win])]
-        print(f"  {b}: {la.size} photons in the box, surface at {surf:.2f} m (ellipsoid), "
+                     f"{below} signal more than 1 m below the surface"
+                     + ("" if over_water else "; surface NOT CERTAIN (no ATL13 water)"), fontsize=9, color=INK, loc="left")
+        rows += [(b, f"{a:.6f}", f"{x:.3f}", f"{x - z:.3f}", int(c), int(o) if st else "")
+                 for a, x, z, c, o in zip(la[win], h[win], surf[win], cf[win], ow[win])]
+        level = f"{surf[la.argmin()]:.2f} m in the south, {surf[la.argmax()]:.2f} m in the north"
+        if not over_water:
+            level = f"{surf[0]:.2f} m, NOT CERTAIN: no ATL13 water on this beam, it can be land"
+        print(f"  {b}: {la.size} photons in the box, surface (ellipsoid) {level}; "
               f"{int(sig.sum())} signal photons in the window, {below} of them > 1 m below the surface")
     axes[0, 0].legend(loc="lower right", fontsize=8, frameon=False, markerscale=4)
     axes[-1, 0].set_xlabel("latitude, deg N", color=INK2)

@@ -134,7 +134,9 @@ class Area:
     def text(self):
         if self.circle is None:
             return "box W %g E %g S %g N %g" % self.bbox
-        return "circle centre %g E %g N, radius %g km" % self.circle
+        lon, lat, r = self.circle
+        return "circle centre %g %s %g %s, radius %g km" % (
+            abs(lon), "E" if lon >= 0 else "W", abs(lat), "N" if lat >= 0 else "S", r)
 
 
 def unit(lon, lat):
@@ -336,8 +338,8 @@ def month_chunks(start, end):
 
 def get_records(dataset_id, bbox, t0, t1):
     """All catalogue records of a dataset in one period. Stops (SystemExit) if the
-    catalogue fails or its reply makes no sense."""
-    feats, index = [], 1
+    catalogue fails, its reply makes no sense or records are missing."""
+    feats, index, total = [], 1, 0
     for _ in range(MAX_PAGES):
         page = get_json("/csw", {
             "service": "CSW", "version": "3.0.0", "request": "GetRecords",
@@ -348,15 +350,21 @@ def get_records(dataset_id, bbox, t0, t1):
             "count": 100, "startIndex": index})
         try:
             got = page.get("features") or []
-            matched = int((page.get("properties") or {}).get("numberOfRecordsMatched") or 0)
+            count = (page.get("properties") or {}).get("numberOfRecordsMatched")
+            matched = int(count or 0)
             if not all(isinstance(f, dict) for f in got):
                 raise TypeError("a record is not an object")
         except (AttributeError, TypeError, ValueError) as exc:
             sys.exit(f"G-Portal catalogue: unexpected reply ({exc}): {str(page)[:200]}")
+        if (got and not matched) or (count is None and "features" not in page):
+            sys.exit(f"G-Portal catalogue: no total number of records in the reply: {str(page)[:200]}")
         feats.extend(got)
         index += len(got)
-        if not got or index > matched:
+        total = max(total, matched)
+        if index > total:
             return feats
+        if not got:
+            sys.exit(f"G-Portal catalogue: incomplete reply, {len(feats)} of {total} records")
     sys.exit(f"G-Portal catalogue: more than {MAX_PAGES} pages for one month - stopped")
 
 

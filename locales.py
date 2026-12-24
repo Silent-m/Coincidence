@@ -23,6 +23,7 @@ _T = {
   "tab_gmi":      "🌧️ GMI passes",
   "tab_map":      "🗺️ Map",
   "tab_get":      "⬇️ Download",
+  "csv_fail":     lambda n: f"The file `{n}` could not be read as a results table.",
   "file":         "Results file",
   "no_files":     lambda pat: f"No file matching `{pat}` in the folder.",
   "not_local":    ("Stopped for safety: the interface was started so that other computers in the "
@@ -128,7 +129,8 @@ _T = {
   "ghz":          lambda f: f"{f} GHz",
   "get_user":     "G-Portal user name",
   "get_key":      "Private key file (full path)",
-  "get_key_help": "Read only by ssh for this download. Not saved.",
+  "get_key_help": ("The key is read only by ssh and never saved. After a login that works, the user name "
+                   "and this path are remembered on this computer (data/download_login.json)."),
   "get_out":      lambda p: f"Files are written to `{p}` (an existing file is never replaced).",
   "get_bad_area": "Check the area: West < East, South < North, radius 1–2000 km.",
   "get_bad_dates": "The last day must not be before the first day.",
@@ -260,6 +262,7 @@ _T = {
   "tab_gmi":      "🌧️ Пролёты GMI",
   "tab_map":      "🗺️ Карта",
   "tab_get":      "⬇️ Загрузка",
+  "csv_fail":     lambda n: f"Файл `{n}` не удалось прочитать как таблицу результатов.",
   "file":         "Файл результатов",
   "no_files":     lambda pat: f"В папке нет файла `{pat}`.",
   "not_local":    ("Остановлено для безопасности: интерфейс запущен так, что его могут открыть другие "
@@ -367,7 +370,8 @@ _T = {
   "ghz":          lambda f: f"{f.replace('.', ',')} ГГц",
   "get_user":     "Имя пользователя G-Portal",
   "get_key":      "Файл закрытого ключа (полный путь)",
-  "get_key_help": "Читается только программой ssh для этой загрузки. Не сохраняется.",
+  "get_key_help": ("Ключ читает только программа ssh, он не сохраняется. После удачного входа имя "
+                   "пользователя и этот путь запоминаются на этом компьютере (data/download_login.json)."),
   "get_out":      lambda p: f"Файлы записываются в `{p}` (существующий файл никогда не заменяется).",
   "get_bad_area": "Проверьте район: Запад < Востока, Юг < Севера, радиус 1–2000 км.",
   "get_bad_dates": "Последний день не может быть раньше первого.",

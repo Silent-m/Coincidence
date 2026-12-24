@@ -8,14 +8,17 @@ Only the pair search (JAXA catalogue), the GMI search (JAXA or NASA catalogue) a
 the Download tab (catalogue and SFTP) use the internet; the rest only reads files
 already in the folder. Files written: a new CSV after each pair or GMI search, a map
 PNG on request, and the downloaded areas in data/amsr3_subsets, data/amsr2_subsets or
-data/gmi_subsets. Data and results are looked for in their subfolders (see paths.py) and at the top of the project folder. A
-file that exists is never overwritten (_2, _3 ... are added to the name).
+data/gmi_subsets. Data and results are looked for in their subfolders (see paths.py) and at
+the top of the project folder. A file that exists is never overwritten (_2, _3 ... are added).
+The one exception is data/download_login.json: the last G-Portal user name and key path that
+worked (never the key itself).
 """
 
 import contextlib
 import datetime as dt
 import glob
 import io
+import json
 import math
 import os
 import re
@@ -43,6 +46,7 @@ st.set_page_config(
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))  # data and results are looked for here
+LOGIN = os.path.join(HERE, "data", "download_login.json")  # user name + key path, never the key
 FIRST_DATA = dt.date(2012, 7, 1)  # earliest day in the date fields: AMSR2 data start in July 2012
 
 
@@ -51,6 +55,42 @@ def files(pattern, *kinds):
     folder, as paths relative to the project folder, sorted."""
     places = [paths.folder(k) for k in kinds] + [HERE]
     return sorted({os.path.relpath(p, HERE) for d in places for p in glob.glob(os.path.join(d, pattern))})
+
+
+def read_table(name, need=()):
+    """A results CSV, all columns as text. If it cannot be read, or a needed column is
+    missing: a message, and an empty table with the needed columns."""
+    try:
+        df = pd.read_csv(os.path.join(HERE, name), dtype=str, encoding="utf-8-sig",
+                         keep_default_na=False)
+        if all(c in df.columns for c in need):
+            return df
+    except (OSError, ValueError):               # damaged, empty or not a table
+        pass
+    st.error(L["csv_fail"](name))
+    return pd.DataFrame(columns=list(need), dtype=str)
+
+
+def load_login():
+    """The remembered user name and key path; empty if there are none or the file is damaged."""
+    try:
+        with open(LOGIN, encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d["user"], str) and isinstance(d["key_path"], str):
+            return d["user"], d["key_path"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return "", ""
+
+
+def save_login(user, key_path):
+    """Remember them for next time. If the file cannot be written, nothing is lost."""
+    if (user, key_path) != load_login():
+        try:
+            with open(LOGIN, "w", encoding="utf-8") as f:
+                json.dump({"user": user, "key_path": key_path}, f, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
 
 
 def show_table(df, keep):
@@ -294,8 +334,7 @@ with tab_pairs:
         st.info(L["no_files"]("*pairs*.csv"))
     else:
         name = st.selectbox(L["file"], names, key="pairs_file")
-        df = pd.read_csv(os.path.join(HERE, name), dtype=str, encoding="utf-8-sig",
-                         keep_default_na=False)
+        df = read_table(name, ["gap_min_amsr3_minus_amsr2", "pass"])
         gap = pd.to_numeric(df["gap_min_amsr3_minus_amsr2"], errors="coerce").abs()
         c1, c2 = st.columns([2, 1])
         with c1:
@@ -325,8 +364,7 @@ with tab_ice:
         st.info(L["no_files"]("icesat2*crossings*.csv"))
     else:
         name = st.selectbox(L["file"], names, key="ice_file")
-        df = pd.read_csv(os.path.join(HERE, name), dtype=str, encoding="utf-8-sig",
-                         keep_default_na=False)
+        df = read_table(name)
         if st.checkbox(L["only_obs"], key="ice_obs") and "status" in df.columns:
             shown = df[df["status"] == "observed"]
         else:
@@ -381,8 +419,7 @@ with tab_gmi:
         st.info(L["no_files"]("gmi_passes*.csv"))
     else:
         name = st.selectbox(L["file"], names, key="gmi_file")
-        df = pd.read_csv(os.path.join(HERE, name), dtype=str, encoding="utf-8-sig",
-                         keep_default_na=False)
+        df = read_table(name)
         shown = df
         if "match" in df.columns and df["match"].ne("").any():
             if st.checkbox(L["gs_only"], key="gmi_only"):
@@ -539,6 +576,8 @@ with tab_get:
                            format_func=L["ghz"], key=f"get_chans_{inst_key}")
     if inst_key in ("AMSR2", "GMI"):
         st.caption(L[f"get_{inst_key.lower()}"])
+    if "get_user" not in st.session_state:       # page just opened: fill in the last login that worked
+        st.session_state["get_user"], st.session_state["get_keyfile"] = load_login()
     cu, ck = st.columns(2)
     user = cu.text_input(L["get_user"], key="get_user")
     keyfile = ck.text_input(L["get_key"], help=L["get_key_help"], key="get_keyfile")
@@ -592,6 +631,7 @@ with tab_get:
                         with contextlib.redirect_stdout(_LiveLog(st.empty())):
                             res = amsr3_get.run(user, keyfile, area, chans, cover, passes,
                                                 inst, out_dir)
+                        save_login(user, keyfile)    # reached only if the login worked
                         _keep("get", "result", res)
                     except amsr3_get.GetError as e:  # nothing could be done at all
                         _keep("get", "stop", e.kind, e.detail)

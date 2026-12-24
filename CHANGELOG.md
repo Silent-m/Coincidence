@@ -14,12 +14,14 @@ What changed for users, newest first.
 - Shore-to-shore pictures of the bottom along an ICESat-2 track (`bathy_line.py`).
 
 ### Changed
+- Download tab: the user name and the path of the key file are remembered on this computer after a login that works. The key itself is never stored.
 - Date fields: day/month/year, the calendar is in the language of the interface and its week starts on Monday, and choosing the first day also sets the last day to the same date.
 - Help and labels in the interface are written in plainer language.
 - The interface works only on the computer where it was started.
 - If the saved list of ICESat-2 results (`icesat2_cache.json`) cannot be read, `icesat2.py` stops and leaves the file as it is.
 
 ### Fixed
+- Interface: a damaged results file gives a clear message.
 - Interface: the result line of a search or download stays on the page when the language is switched.
 - Searches in JAXA's catalogue: an incomplete reply now stops the search with a message. Before, passes could be missing without a warning.
 - ICESat-2 bottom test (`bathy_test.py`): the water surface is measured over water only and follows its slope along the track. Before, flat land could be taken for water, and depths were shifted by up to some tenths of a metre.
@@ -30,6 +32,7 @@ What changed for users, newest first.
 - A damaged data file gives a clear message in the Map tab.
 
 ### Security
+- Downloads use Windows' own `ssh` program first, not one found by name.
 - AMSR3 download: stricter check that the server really is JAXA's.
 - Catalogue search: limits on the size of replies, and no redirects to other sites.
 

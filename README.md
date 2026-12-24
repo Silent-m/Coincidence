@@ -141,7 +141,9 @@ The interface can be used from this computer only. Tabs:
   goes to `results/gmi_passes`), and the saved lists. "Advanced settings" in the
   sidebar chooses the catalogue: JAXA (default) or NASA.
 - **Download** — AMSR3, AMSR2 or GMI area download over SFTP (as `amsr3_get.py`). The
-  user name and key file are typed each time and never stored.
+  user name and the path of the key file are remembered on this computer after a
+  login that works (`data/download_login.json`, not in git); the key itself is
+  never stored.
 - **Map** — AMSR3, AMSR2 or GMI map from a local file, with a choice of
   channels. The colours go from violet (cold) to red (warm); two handles per
   panel set the lowest and highest temperature of the colours. "Save PNG"

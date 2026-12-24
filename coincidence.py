@@ -562,7 +562,7 @@ def main():
             if feats:
                 print(json.dumps(feats[0], indent=1, ensure_ascii=False)[:6000])
                 rings = outline_rings(feats[0])
-                print(f"\nOutline of the first record: "
+                print("\nOutline of the first record: "
                       + (f"{len(rings)} ring(s), {sum(len(r) for r in rings)} points"
                          if rings else "none usable"))
         return

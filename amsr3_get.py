@@ -430,10 +430,17 @@ class Sftp:
             self.p.kill()
 
 
+def tool(name):
+    """Path of ssh or ssh-keygen. Windows' own OpenSSH folder comes first: a search by name
+    would take a program of that name lying in the current folder."""
+    own = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH", name + ".exe")
+    return own if os.path.isfile(own) else shutil.which(name)
+
+
 def check_inputs(user, key):
     """User name and key file, before anything is sent. The key file is not opened here:
     only ssh reads it."""
-    if not shutil.which("ssh"):
+    if not tool("ssh"):
         raise GetError("no_ssh", "ssh not found on PATH")
     if not USER_RE.fullmatch(user or ""):
         raise GetError("bad_user", f"user name {str(user)[:70]!r}")
@@ -454,7 +461,7 @@ def check_inputs(user, key):
 def check_host_key(host, port, expected):
     """Every ED25519 key of the server in known_hosts must be the recorded one (ssh then
     refuses any other). If this cannot be checked, the run stops."""
-    keygen = shutil.which("ssh-keygen")
+    keygen = tool("ssh-keygen")
     if not keygen:
         raise GetError("host_nocheck", "ssh-keygen not found on PATH")
     name = host if port == 22 else f"[{host}]:{port}"
@@ -474,7 +481,7 @@ def ssh_command(user, key, host=HOST, port=22, debug=False):
     # StrictHostKeyChecking + ED25519 only: the server key must be the one in known_hosts
     # (checked against the recorded one first). IdentitiesOnly: only this key is offered.
     # BatchMode: ssh never waits for typed input.
-    return [shutil.which("ssh")] + (["-v"] if debug else []) + [
+    return [tool("ssh")] + (["-v"] if debug else []) + [
         "-i", key, "-p", str(port), "-oBatchMode=yes", "-oIdentitiesOnly=yes",
         "-oStrictHostKeyChecking=yes", "-oHostKeyAlgorithms=ssh-ed25519",
         "-oForwardX11=no", "-oForwardAgent=no", "-oClearAllForwardings=yes",

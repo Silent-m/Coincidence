@@ -5,8 +5,12 @@ What changed for users, newest first.
 ## Unreleased
 
 ### Added
+- Map tab: "Colour scale" sets the colours of each map by itself, the same for V and H, or fixed per channel for all instruments and dates (for land and water, or for open sea). The sliders now go from 50 to 350 K on every map.
 - The shoreline file of Kara-Bogaz-Gol is included, so the maps show the shoreline without any extra step.
 - Licence: MIT for the program. The shoreline file keeps the licence of its source (GSHHG, LGPL).
+
+### Changed
+- Map tab: a map with an ICESat-2 track is redrawn several times faster after a change of colours, and the pictures are not made again when nothing in them has changed.
 
 ## 0.2.0 - 2026-12-24
 

@@ -31,7 +31,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import paths
-from amsr3_map import (CMAP, SHORE_COLOR, TEXT, TRACK_COLOR, TRACK_EDGE, read_shore, read_track,
+from amsr3_map import (CMAP, SHORE_COLOR, TEXT, draw_track, read_shore, read_track,
                        save_png, track_label)
 
 # channel sets, GHz as in the AMSR2 variable names (10.7 = the 10.65 GHz channel)
@@ -199,8 +199,7 @@ def draw_map(h5, shore_path, track_path, box, lang="en", channels=None):
             if shore is not None:
                 ax.plot(*shore, color=SHORE_COLOR, lw=1.0, label=T["shore"])
             if track is not None:
-                ax.plot(*track, ".", color=TRACK_COLOR, ms=1.5, path_effects=TRACK_EDGE,
-                        label=track_label(track_path, T))
+                draw_track(ax, track, track_label(track_path, T))
             ax.set_xlim(W, E)
             ax.set_ylim(S, N)
             ax.set_aspect(1 / np.cos(np.radians((S + N) / 2)))

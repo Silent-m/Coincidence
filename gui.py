@@ -17,7 +17,6 @@ worked (never the key itself).
 import contextlib
 import datetime as dt
 import glob
-import io
 import json
 import math
 import os
@@ -228,7 +227,8 @@ def area_inputs(prefix):
 # is lost, so the choice itself is set again.
 def _keep_choices():
     for k in list(st.session_state):
-        if (k in ("ps_form", "gs_form", "get_form", "pairs_pass", "gs_pairs", "map_set", "map_track")
+        if (k in ("ps_form", "gs_form", "get_form", "pairs_pass", "gs_pairs", "map_set", "map_track",
+                  "map_scale", "map_region")
                 or str(k).startswith(("get_chans_", "map_nc_"))):
             st.session_state[k] = st.session_state[k]
 
@@ -510,6 +510,8 @@ with tab_map:
                     for k in ("_map", "_depth"):  # free the previous figures
                         if k in st.session_state:
                             plt.close(st.session_state.pop(k)[0])
+                    for k in ("_map_png", "_depth_png"):  # and their pictures
+                        st.session_state.pop(k, None)
                     try:
                         fig, out = mod.draw_map(
                             os.path.join(HERE, nc),
@@ -518,6 +520,7 @@ with tab_map:
                             [W, E, S, N], lang=_L, channels=sets[si])
                         st.session_state["_map"] = (fig, out, nc, _L)
                         st.session_state["_spans"] = amsr3_map.panels(fig)
+                        st.session_state["_map_freqs"] = [float(x) for x in _freqs(sets[si])]
                         st.session_state["_map_n"] = st.session_state.get("_map_n", 0) + 1
                     except SystemExit as e:  # the script stops with a message
                         st.error(str(e))
@@ -537,28 +540,55 @@ with tab_map:
             st.caption(L["map_of"](src))
             if map_lang != _L:  # drawn before a language switch
                 st.info(L["redraw"])
-            # colour span of each panel; the file is not read again. A new map gets new
-            # sliders (number in the key), so it starts with its full span.
-            map_n = st.session_state["_map_n"]
-            spans = [(title, im, lo, hi, math.floor(lo), math.floor(hi) + 1, f"span_{map_n}_{k}")
-                     for k, (title, im, lo, hi) in enumerate(st.session_state["_spans"])]
+            # colour scale: 0 = each panel its own, 1 = V and H the same, 2 = fixed per channel
+            scale = st.radio(L["scale"], [0, 1, 2], horizontal=True, key="map_scale",
+                             format_func=lambda i: L["scale_opt"][i], help=L["scale_help"])
+            region = st.session_state.setdefault("map_region", 0)
+            if scale == 2:
+                region = st.radio(L["region"], [0, 1], horizontal=True, key="map_region",
+                                  format_func=lambda i: L["region_opt"][i], help=L["region_help"])
+            else:
+                st.session_state["map_region"] = region  # remembered while it is not shown
 
-            def _full_span():
+            # colour span of each panel; the file is not read again. A new map or another
+            # scale gets new sliders (numbers in the key), so the handles start afresh.
+            panels = [(title, im, lo, hi, im.axes.get_subplotspec().rowspan.start,
+                       im.axes.get_subplotspec().colspan.start)  # row = channel; V left, H right
+                      for title, im, lo, hi in st.session_state["_spans"]]
+            spans = []
+            for k, (title, im, lo, hi, row, col) in enumerate(panels):
+                if scale == 2:
+                    a, b = amsr3_map.fixed_span(("land_water", "open_sea")[region],
+                                                st.session_state["_map_freqs"][row], col)
+                else:
+                    same = [q for q in panels if q[4] == row] if scale == 1 else [panels[k]]
+                    a = math.floor(min(q[2] for q in same))
+                    b = math.floor(max(q[3] for q in same)) + 1
+                a, b = max(a, amsr3_map.SCALE_ENDS[0]), min(b, amsr3_map.SCALE_ENDS[1])
+                spans.append((title, im, lo, hi, col, a, b,
+                              f"span_{st.session_state['_map_n']}_{scale}_{region}_{k}"))
+
+            def _reset_spans():
                 for *_, a, b, key in spans:
-                    st.session_state[key] = (float(a), float(b))
+                    st.session_state[key] = (a, b)
 
             st.markdown(L["span"], help=L["span_help"])
             sc = st.columns(2)
-            for title, im, lo, hi, a, b, key in spans:
-                st.session_state.setdefault(key, (float(a), float(b)))
-                col = sc[im.axes.get_subplotspec().colspan.start]  # V left, H right, as on the map
-                low, high = col.slider(title, float(a), float(b), step=0.5, format="%.1f", key=key)
-                if low < high:
-                    amsr3_map.set_span(im, low, high, lo, hi)
-                else:
-                    col.warning(L["span_bad"])
-            st.button(L["span_full"], key="span_full", on_click=_full_span)
-            st.pyplot(fig, width="stretch")
+            chosen = []
+            for title, im, lo, hi, col, a, b, key in spans:
+                st.session_state.setdefault(key, (a, b))
+                chosen.append(sc[col].slider(title, *amsr3_map.SCALE_ENDS, step=1, key=key))
+                if chosen[-1][0] >= chosen[-1][1]:
+                    sc[col].warning(L["span_bad"])
+            st.button(L["span_reset"], key="span_reset", on_click=_reset_spans)
+            # the picture is made again only when a span has changed, not at every click
+            shown = (st.session_state["_map_n"], tuple(chosen))
+            if st.session_state.get("_map_png", (None,))[0] != shown:
+                for (title, im, lo, hi, *_), (low, high) in zip(spans, chosen):
+                    if low < high and im.get_clim() != (low, high):
+                        amsr3_map.set_span(im, low, high, lo, hi)
+                st.session_state["_map_png"] = (shown, amsr3_map.png_bytes(fig))
+            st.image(st.session_state["_map_png"][1], width="stretch")
             if st.button(L["save"], key="map_save"):
                 used = amsr3_map.save_png(fig, paths.new(out, "maps"))
                 st.success(L["saved"](os.path.relpath(used, HERE)))
@@ -567,12 +597,12 @@ with tab_map:
             dfig, dout, dsrc = st.session_state["_depth"]
             st.markdown("---")
             st.caption(L["depth_of"](dsrc))
-            st.pyplot(dfig, width="stretch")
+            if "_depth_png" not in st.session_state:  # made once, it does not change
+                st.session_state["_depth_png"] = amsr3_map.png_bytes(dfig)
+            st.image(st.session_state["_depth_png"], width="stretch")
 
             def _depth_png():
-                buf = io.BytesIO()
-                dfig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
-                return buf.getvalue()
+                return amsr3_map.png_bytes(dfig, dpi=150)
             st.download_button(L["dl_depth"], data=_depth_png, file_name=dout, mime="image/png",
                                key="dl_depth", on_click="ignore", help=L["dl_depth_help"])
 

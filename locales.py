@@ -94,11 +94,21 @@ _T = {
   "saved":        lambda name: f"Saved as `{name}` (an existing file is never replaced).",
   "map_of":       lambda name: f"Map from `{name}`",
   "map_fail":     lambda name: f"The map could not be drawn: `{name}` is damaged or not the expected kind of file.",
+  "scale":        "Colour scale",
+  "scale_opt":    ["Each map its own", "V and H the same", "Fixed per channel"],
+  "scale_help":   ("Sets where the handles below start; you can still move them. "
+                   "\"Each map its own\": from the coldest to the warmest pixel of that map. "
+                   "\"V and H the same\": one span for both maps of a frequency. "
+                   "\"Fixed per channel\": the same colours for AMSR2, AMSR3, GMI and all dates."),
+  "region":       "Fixed scale for",
+  "region_opt":   ["Land and water", "Open sea"],
+  "region_help":  ("\"Open sea\" shows small differences over the sea; land and sea ice then "
+                   "mostly take the warmest colour, and so can a strip of sea along the coast."),
   "span":         "Colour span, K",
   "span_help":    ("Violet = left handle, red = right handle. Move them closer together to see "
                    "small differences. Pixels outside the span keep the end colour. The saved "
                    "PNG has the same colours."),
-  "span_full":    "Full span",
+  "span_reset":   "Reset the handles",
   "span_bad":     "Move the two handles apart.",
   "redraw":       "The map was drawn in the other language. Click \"Draw map\" to redraw it.",
   "depth_of":     lambda name: f"Depths along the ICESat-2 track `{name}`",
@@ -339,11 +349,21 @@ _T = {
   "saved":        lambda name: f"Сохранено как `{name}` (существующий файл никогда не заменяется).",
   "map_of":       lambda name: f"Карта по файлу `{name}`",
   "map_fail":     lambda name: f"Не удалось построить карту: файл `{name}` повреждён или другого вида.",
+  "scale":        "Шкала цветов",
+  "scale_opt":    ["Своя для каждой карты", "Одна для V и H", "Постоянная для канала"],
+  "scale_help":   ("Задаёт начальное положение ползунков ниже; их можно двигать и дальше. "
+                   "«Своя для каждой карты»: от самого холодного до самого тёплого пикселя карты. "
+                   "«Одна для V и H»: один диапазон для обеих карт частоты. "
+                   "«Постоянная для канала»: одни и те же цвета для AMSR2, AMSR3, GMI и всех дат."),
+  "region":       "Постоянная шкала для",
+  "region_opt":   ["Суша и вода", "Открытое море"],
+  "region_help":  ("«Открытое море» показывает малые различия над морем; суша и морской лёд при "
+                   "этом в основном получают самый тёплый цвет, как и, возможно, полоса моря у берега."),
   "span":         "Диапазон цветов, К",
   "span_help":    ("Фиолетовый — левый ползунок, красный — правый. Сдвиньте их ближе, чтобы увидеть "
                    "малые различия. Пиксели вне диапазона получают крайний цвет. В сохранённом "
                    "PNG те же цвета."),
-  "span_full":    "Весь диапазон",
+  "span_reset":   "Вернуть ползунки",
   "span_bad":     "Раздвиньте ползунки.",
   "redraw":       "Карта построена на другом языке. Нажмите «Построить карту», чтобы перестроить её.",
   "depth_of":     lambda name: f"Глубины вдоль трека ICESat-2 `{name}`",

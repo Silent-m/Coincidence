@@ -21,12 +21,12 @@ Pixels flagged "RFI_contaminated" (radio interference) in the file are left out 
 """
 
 import argparse
+import io
 import os
 import re
 from datetime import datetime
 
 import h5py
-import matplotlib.patheffects as pe
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -42,9 +42,21 @@ TEN = {"10.25": ("10u", "10.25"), "10.65": ("10", "10.65")}
 POLS = ["V", "H"]
 SHORE_COLOR = "black"
 TRACK_COLOR = "white"   # with a black edge, so that it shows on every colour of the scale
-TRACK_EDGE = [pe.Stroke(linewidth=2.0, foreground="black"), pe.Normal()]
 TRACK_STEP = 0.001      # degrees (about 100 m), much smaller than a dot on the map
 CMAP = "rainbow"        # violet = cold, red = warm
+SCALE_ENDS = (50, 350)  # K, ends of the colour sliders, the same for every map
+# Fixed colour spans, K: frequency in GHz -> V, H. Measured in 8 AMSR2, AMSR3 and GMI files of
+# Sep-Oct 2025 without the most extreme 1 % at each end, rounded to 5 K.
+FIXED = {
+    "land_water": {  # everything between 60 S and 60 N
+        6.9: [(155, 305), (75, 280)], 10.65: [(160, 305), (80, 285)],
+        23.8: [(190, 305), (125, 285)], 36.5: [(205, 305), (135, 290)],
+        89.0: [(235, 300), (185, 290)]},
+    "open_sea": {    # 30-75 N and 30-55 S, about 110 km or more from land
+        6.9: [(155, 175), (75, 95)], 10.65: [(160, 185), (80, 115)],
+        23.8: [(190, 245), (120, 210)], 36.5: [(200, 250), (130, 225)],
+        89.0: [(235, 275), (180, 270)]},
+}
 RFI_COLOR = "#adb5bd"  # pixels left out because of radio interference
 
 # Text inside the picture, English and Russian (console messages stay English)
@@ -205,6 +217,14 @@ def track_label(path, T):
     return f"{T['track']} {d[:4]}-{d[4:6]}-{d[6:]} {t[:2]}:{t[2:]} UTC ({T['atl13']})"
 
 
+def draw_track(ax, track, label):
+    """ICESat-2 track: white dots on wider black dots, so that it shows on every colour.
+    (An edge drawn around each dot one by one made every redraw of the map several times slower.)"""
+    ax.plot(*track, ".", color="black", ms=3.5)
+    ax.plot(*track, ".", color=TRACK_COLOR, ms=1.5)
+    ax.plot([], [], "o", color=TRACK_COLOR, mec="black", mew=0.6, ms=1.2, label=label)  # for the legend
+
+
 def draw_map(nc, shore_path, track_path, box, lang="en", channels=None):
     """Draw the map, one row per channel, V and H. Returns (figure, default output name).
     The file is opened read-only. lang: "en" or "ru", language of the text inside the picture.
@@ -266,8 +286,7 @@ def draw_map(nc, shore_path, track_path, box, lang="en", channels=None):
             if shore is not None:
                 ax.plot(*shore, color=SHORE_COLOR, lw=1.0, label=T["shore"])
             if track is not None:
-                ax.plot(*track, ".", color=TRACK_COLOR, ms=1.5, path_effects=TRACK_EDGE,
-                        label=track_label(track_path, T))
+                draw_track(ax, track, track_label(track_path, T))
             ax.set_xlim(W, E)
             ax.set_ylim(S, N)
             ax.set_aspect(1 / np.cos(np.radians((S + N) / 2)))
@@ -300,6 +319,13 @@ def panels(fig):
             if im.colorbar is not None and im.get_clim()[0] is not None]
 
 
+def fixed_span(region, freq, p):
+    """Fixed colour span (lowest, highest), K, of the channel nearest to freq (GHz), the same
+    for all instruments. region: "land_water" or "open_sea"; p: 0 = V, 1 = H."""
+    table = FIXED[region]
+    return table[min(table, key=lambda f: abs(f - freq))][p]
+
+
 def set_span(im, low, high, lowest, highest):
     """Spread the colours of one panel over low..high, K. Values outside keep the end colour;
     the colour bar then gets a pointed end on that side."""
@@ -309,6 +335,13 @@ def set_span(im, low, high, lowest, highest):
     im.colorbar.remove()  # the pointed ends can only be chosen for a new colour bar
     im.set_clim(low, high)
     im.figure.colorbar(im, ax=im.axes, shrink=0.85, label=label, extend=extend)
+
+
+def png_bytes(fig, dpi=200):
+    """The figure as a PNG in memory, for showing in the interface."""
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
+    return buf.getvalue()
 
 
 def save_png(fig, out):

@@ -151,7 +151,9 @@ The interface can be used from this computer only. Tabs:
   never stored.
 - **Map** — AMSR3, AMSR2 or GMI map from a local file, with a choice of
   channels. The colours go from violet (cold) to red (warm); two handles per
-  panel set the lowest and highest temperature of the colours. "Save PNG"
+  panel set the lowest and highest temperature of the colours. "Colour scale"
+  starts them from each map itself, the same for V and H, or fixed per channel
+  (the same for all instruments and dates; for land and water, or for open sea). "Save PNG"
   writes the map to `results/maps`. With an ICESat-2 track,
   the depth picture of that track follows under the map; its button
   downloads it through the browser (nothing is written to the folder).

@@ -101,7 +101,7 @@ kept in subfolders:
 | `data/amsr3_subsets`, `data/amsr2_subsets`, `data/gmi_subsets` | area subsets written by `amsr3_get.py` |
 | `data/modis`, `data/viirs` | infrared files |
 | `data/gmi` | GMI files |
-| `data/shoreline` | shoreline files |
+| `data/shoreline` | shoreline files; the one for Kara-Bogaz-Gol is included |
 | `data/IceSat-2` | ICESat-2 files read by `bathy_line.py` |
 | `results/pairs` | AMSR2/AMSR3 pair lists |
 | `results/icesat2` | ICESat-2 crossings |
@@ -114,7 +114,8 @@ A file name given without a folder is looked for as given, then in its
 subfolder, then at the top of the project folder, so older files left at the
 top are still found. New results are written into their subfolder (created
 if missing). A name with a folder, e.g. `--out D:\temp\pairs.csv`, is used as
-given. These folders are not part of the repository.
+given. Apart from the shoreline file, these folders are not part of the
+repository.
 
 ## Interface
 
@@ -193,11 +194,20 @@ Each script lists its options with `--help`.
 
 ## Notes
 
-- Data files, results and caches are not part of this repository; the
-  scripts recreate them.
+- Data files, results and caches are not part of this repository (except the
+  shoreline file); the scripts recreate them.
 - No script overwrites an existing result: if the name is taken, the new file
   gets `_2`, `_3` and so on.
 - ICESat-2 photon heights in `bathy_test.py` and `bathy_line.py` are not
   corrected for refraction (true depth is about 0.75 × apparent depth). ATLAS
   also produces known receiver echoes about 2.3 m and 4.2 m below strong water
   returns, which can look like a bottom.
+
+## Licence
+
+The program is under the MIT licence, see `LICENSE`.
+
+`data/shoreline/kbg_shoreline_gshhs.csv` is not: it is cut from the GSHHG
+shoreline database (P. Wessel and W. H. F. Smith), which is under the GNU
+Lesser General Public License, see `data/shoreline/LICENSE.txt`.
+`world_shoreline.npz` is made from Natural Earth data (public domain).

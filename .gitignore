@@ -36,6 +36,14 @@ _netrc
 icesat2_cache.json.tmp
 
 # Data, results and one-off tools: kept in subfolders, not published
-data/
+data/*
 results/
 tools/
+
+# Published on purpose: the shoreline of the maps and its licence texts
+!data/shoreline/
+data/shoreline/*
+!data/shoreline/kbg_shoreline_gshhs.csv
+!data/shoreline/LICENSE.txt
+!data/shoreline/LGPL-3.txt
+!data/shoreline/GPL-3.txt

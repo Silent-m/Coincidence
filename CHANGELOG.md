@@ -2,6 +2,12 @@
 
 What changed for users, newest first.
 
+## Unreleased
+
+### Added
+- The shoreline file of Kara-Bogaz-Gol is included, so the maps show the shoreline without any extra step.
+- Licence: MIT for the program. The shoreline file keeps the licence of its source (GSHHG, LGPL).
+
 ## 0.2.0 - 2026-12-24
 
 ### Added

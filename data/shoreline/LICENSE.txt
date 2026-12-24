@@ -1,0 +1,16 @@
+kbg_shoreline_gshhs.csv
+
+Source: GSHHG (formerly GSHHS), Global Self-consistent, Hierarchical,
+High-resolution Geography Database, by Paul Wessel (University of Hawaii) and
+Walter H. F. Smith (NOAA). https://www.soest.hawaii.edu/pwessel/gshhg/
+Taken from the full-resolution data in the Python package basemap-data-hires.
+
+Changed in December 2026: cut to the area 52.3-55.2 E, 40.2-42.7 N and written
+as text (longitude, latitude; an empty line separates the lines).
+
+Licence: GNU Lesser General Public License, version 3 or later, without any
+warranty. The texts are in LGPL-3.txt and GPL-3.txt.
+
+Reference: Wessel, P., and W. H. F. Smith (1996), A global, self-consistent,
+hierarchical, high-resolution shoreline database, J. Geophys. Res., 101(B4),
+8741-8743.

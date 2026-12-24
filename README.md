@@ -141,7 +141,10 @@ The interface can be used from this computer only. Tabs:
   goes to `results/gmi_passes`), and the saved lists. "Advanced settings" in the
   sidebar chooses the catalogue: JAXA (default) or NASA.
 - **Download** — AMSR3, AMSR2 or GMI area download over SFTP (as `amsr3_get.py`).
-  Only the passes ticked in the list are downloaded. The
+  Only the passes ticked in the list are downloaded. A small map beside each pass
+  shows its strip across the area; it is drawn from the outline in JAXA's catalogue,
+  so the edge of the strip is an estimate (about 25 km for GMI). The shoreline of
+  these maps is Natural Earth, 1:50 million (public domain). The
   user name and the path of the key file are remembered on this computer after a
   login that works (`data/download_login.json`, not in git); the key itself is
   never stored.

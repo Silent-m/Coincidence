@@ -143,7 +143,10 @@ _T = {
   "get_need":     "Enter the user name and the key file, choose at least one channel and tick at least one pass.",
   "get_go":       "⬇️ Download the area",
   "get_running":  "Downloading…",
-  "get_cols":     {"tick": "Download", "time": "Time over the area (UTC)", "pass": "Pass", "file": "File"},
+  "get_maps":     ("Map: blue is the strip of the pass, the red line is the area, the dark line is the "
+                   "shoreline. Double-click a map to enlarge it. The edge of the strip is an estimate."),
+  "get_no_maps":  "No maps: the file world_shoreline.npz is missing or damaged. The download works without it.",
+  "get_cols":     {"tick": "Download", "map": "Map", "time": "Time over the area (UTC)", "pass": "Pass", "file": "File"},
   "get_why":      lambda kind: {
       "nasa":         "The NASA catalogue did not answer, or its answer could not be used. Try again later.",
       "catalogue":    "The JAXA catalogue did not answer, or its answer could not be used. Try again later.",
@@ -386,7 +389,10 @@ _T = {
                    "и отметьте хотя бы один пролёт."),
   "get_go":       "⬇️ Загрузить район",
   "get_running":  "Загрузка…",
-  "get_cols":     {"tick": "Загрузить", "time": "Время над районом (UTC)", "pass": "Пролёт", "file": "Файл"},
+  "get_maps":     ("Карта: голубым показана полоса пролёта, красной линией — район, тёмной — берег. "
+                   "Щёлкните по карте дважды, чтобы увеличить её. Край полосы — оценка."),
+  "get_no_maps":  "Карт нет: файл world_shoreline.npz отсутствует или повреждён. Загрузка работает и без него.",
+  "get_cols":     {"tick": "Загрузить", "map": "Карта", "time": "Время над районом (UTC)", "pass": "Пролёт", "file": "Файл"},
   "get_why":      lambda kind: {
       "nasa":         "Каталог NASA не ответил, или его ответ нельзя использовать. Попробуйте позже.",
       "catalogue":    "Каталог JAXA не ответил, или его ответ нельзя использовать. Попробуйте позже.",

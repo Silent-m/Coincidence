@@ -278,15 +278,15 @@ def _inside_on_sphere(p, vrings):
     return n % 2 == 1
 
 
-def inside_flags(rings, grid):
-    """For each test point of the grid (from make_grid): is it inside the outline (rings
-    [(lon, lat), ...])? None if there is no usable outline. Edges are taken as great circles."""
-    centre, pts = grid
-    if not rings or not pts:
+def flat_edges(rings, centre, ylo, yhi):
+    """Outline (rings [(lon, lat), ...]) on the flat map around centre: (edges between the
+    heights ylo and yhi in km, swap). A point is inside if an odd number of edges lies to the
+    east of it; swap: inside and outside are exchanged. None if there is no usable outline.
+    Edges are taken as great circles."""
+    if not rings:
         return None
     fr = frame(centre)
-    ylo, yhi = min(y for _, y in pts), max(y for _, y in pts)
-    edges = []                                  # only edges at the height of the area
+    edges = []
     vrings = [[unit(x, y) for x, y in ring] for ring in rings]
     try:
         for vs in vrings:
@@ -299,18 +299,29 @@ def inside_flags(rings, grid):
                     edges.append((x1, y1, x2, y2))
     except ValueError:
         return None
+    # On the flat map the point opposite the area is the whole outer rim. If the outline
+    # contains that point (possible for areas near the poles), inside and outside swap.
+    opp = tuple(-c for c in fr[0])
+    swap = (any(_dot(v, opp) > 0.866 for vs in vrings for v in vs)
+            and _inside_on_sphere(opp, vrings))
+    return edges, swap
+
+
+def inside_flags(rings, grid):
+    """For each test point of the grid (from make_grid): is it inside the outline (rings
+    [(lon, lat), ...])? None if there is no usable outline."""
+    centre, pts = grid
+    found = pts and flat_edges(rings, centre, min(y for _, y in pts), max(y for _, y in pts))
+    if not found:
+        return None
+    edges, swap = found
     flags = []
     for x, y in pts:                            # count outline crossings to the east
-        inside = False
+        inside = swap
         for x1, y1, x2, y2 in edges:
             if (y1 > y) != (y2 > y) and x1 + (y - y1) * (x2 - x1) / (y2 - y1) > x:
                 inside = not inside
         flags.append(inside)
-    # On the flat map the point opposite the area is the whole outer rim. If the outline
-    # contains that point (possible for areas near the poles), inside and outside swap.
-    opp = tuple(-c for c in fr[0])
-    if any(_dot(v, opp) > 0.866 for vs in vrings for v in vs) and _inside_on_sphere(opp, vrings):
-        flags = [not f for f in flags]
     return flags
 
 
@@ -420,6 +431,7 @@ def to_passes(feats, sensor, lat, grid=None):
             "quality": str(gpp.get("totalQualityCode") or ""),
             "url": str((p.get("product") or {}).get("fileName") or ""),
             "cover": outline_cover(f, grid) if grid else None,
+            "outline": [outline_rings(f)],       # for the small map in the Download tab
         }
         key = (direction, begin.strftime("%Y%m%d%H%M"))
         if key not in best or gid > best[key]["id"]:      # keep the latest version

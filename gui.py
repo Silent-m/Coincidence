@@ -33,6 +33,7 @@ import amsr3_get
 import amsr3_map
 import coincidence
 import gmi_map
+import pass_preview
 import paths
 import track_depth
 from locales import _T
@@ -601,7 +602,11 @@ with tab_get:
             try:
                 with contextlib.redirect_stdout(_LiveLog(st.empty())):
                     passes = amsr3_get.find_passes(inst, area, start, end)
-                st.session_state["_get_found"] = (search_id, passes)
+                try:
+                    maps = pass_preview.pictures(area, passes)
+                except Exception:            # shoreline file missing or damaged: the list still works
+                    maps = None
+                st.session_state["_get_found"] = (search_id, passes, maps)
                 st.session_state["_get_n"] = st.session_state.get("_get_n", 0) + 1
             except amsr3_get.GetError as e:
                 _keep("get", "stop", e.kind, e.detail)
@@ -610,22 +615,27 @@ with tab_get:
     if found and found[0] != search_id:
         st.info(L["get_research"])
     elif found:
-        passes = found[1]
+        _, passes, maps = found
         if not passes:
             st.info(L["get_none"])
         else:
             st.markdown(L["get_found"](len(passes)))
+            st.caption(L["get_maps"] if maps else L["get_no_maps"])
             up, down = ((L["asc"], L["desc"]) if inst_key == "GMI"   # GMI passes at any hour
                         else (L["pass_day"], L["pass_night"]))
             cols = L["get_cols"]
             table = st.data_editor(pd.DataFrame({
                 "tick": [True] * len(passes),
+                "map": maps or [None] * len(passes),
                 "time": [p["t"].strftime("%Y-%m-%d %H:%M") for p in passes],
                 "pass": [up if p["dir"] == "A" else down for p in passes],
                 "file": [p["id"] for p in passes]}),
-                column_config={k: (st.column_config.CheckboxColumn if k == "tick"
-                                   else st.column_config.TextColumn)(v) for k, v in cols.items()},
-                disabled=["time", "pass", "file"], hide_index=True, width="stretch",
+                column_config={
+                    "tick": st.column_config.CheckboxColumn(cols["tick"]),
+                    "map": st.column_config.ImageColumn(cols["map"], width=140 if maps else None),
+                    **{k: st.column_config.TextColumn(cols[k]) for k in ("time", "pass", "file")}},
+                disabled=["map", "time", "pass", "file"], hide_index=True, width="stretch",
+                row_height=100 if maps else None,
                 key=f"get_ticks_{st.session_state['_get_n']}")   # new search: all ticked again
             chosen = [p for p, t in zip(passes, table["tick"]) if t]
             st.caption(L["get_ticked"](len(chosen), len(passes)))

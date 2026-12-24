@@ -5,6 +5,7 @@ What changed for users, newest first.
 ## Unreleased
 
 ### Added
+- Download tab: a small map beside each pass shows its strip across the area. No login and no extra traffic.
 - Download tab: a box for each pass found; only the ticked passes are downloaded.
 - Download tab: GMI can be chosen too, channels 10.65 to 89 GHz (command line: `amsr3_get.py --inst GMI`).
 - Download tab: AMSR2 can be chosen as well as AMSR3 (command line: `amsr3_get.py --inst AMSR2`). Only the area and the chosen channels are downloaded.

@@ -238,7 +238,8 @@ def find_gmi(area, start, end):
             t = gmi_search.gmi_time(begin, stop, area.centre[1], asc)
             if start <= t < end:
                 passes.append({"t": t, "dir": "A" if asc else "D", "id": os.path.splitext(name)[0],
-                               "url": name, "begin": begin, "end": stop})
+                               "url": name, "begin": begin, "end": stop,
+                               "outline": [[r] for r in gmi_search.half_near(rings, area, asc)]})
     if skipped:
         print(f"  {skipped} file(s) skipped (no time or no usable outline in the catalogue)")
     return sorted(passes, key=lambda p: p["t"])

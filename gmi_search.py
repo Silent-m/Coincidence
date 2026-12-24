@@ -169,6 +169,13 @@ def gmi_time(begin, end, lat, ascending):
     return begin + (end - begin) * ((u + 90.0) / 360.0)
 
 
+def half_near(rings, area, ascending):
+    """The small areas of one half of the orbit (going north or south) near the area."""
+    c0, n = unit(*area.centre), len(rings)
+    return [r for i, r in enumerate(rings) if ((i + 0.5) / n < 0.5) == ascending
+            and sum(a * b for a, b in zip(c0, centre_of(r))) > math.cos(math.radians(NEAR_DEG))]
+
+
 def passes_in(rings, area, grid):
     """One pass per direction in which the orbit covers part of the area:
     [(ascending, part of the area covered 0..1)]; [] if it touches only the area's box

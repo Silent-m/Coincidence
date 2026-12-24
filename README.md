@@ -140,7 +140,8 @@ The interface can be used from this computer only. Tabs:
   L1B), optionally compared with a pairs list (needs the internet; the new list
   goes to `results/gmi_passes`), and the saved lists. "Advanced settings" in the
   sidebar chooses the catalogue: JAXA (default) or NASA.
-- **Download** — AMSR3, AMSR2 or GMI area download over SFTP (as `amsr3_get.py`). The
+- **Download** — AMSR3, AMSR2 or GMI area download over SFTP (as `amsr3_get.py`).
+  Only the passes ticked in the list are downloaded. The
   user name and the path of the key file are remembered on this computer after a
   login that works (`data/download_login.json`, not in git); the key itself is
   never stored.

@@ -602,6 +602,7 @@ with tab_get:
                 with contextlib.redirect_stdout(_LiveLog(st.empty())):
                     passes = amsr3_get.find_passes(inst, area, start, end)
                 st.session_state["_get_found"] = (search_id, passes)
+                st.session_state["_get_n"] = st.session_state.get("_get_n", 0) + 1
             except amsr3_get.GetError as e:
                 _keep("get", "stop", e.kind, e.detail)
 
@@ -616,12 +617,19 @@ with tab_get:
             st.markdown(L["get_found"](len(passes)))
             up, down = ((L["asc"], L["desc"]) if inst_key == "GMI"   # GMI passes at any hour
                         else (L["pass_day"], L["pass_night"]))
-            st.dataframe(pd.DataFrame({
-                L["get_cols"]["time"]: [p["t"].strftime("%Y-%m-%d %H:%M") for p in passes],
-                L["get_cols"]["pass"]: [up if p["dir"] == "A" else down for p in passes],
-                L["get_cols"]["file"]: [p["id"] for p in passes]}),
-                hide_index=True, width="stretch")
-            ready = bool(user and keyfile and chans)
+            cols = L["get_cols"]
+            table = st.data_editor(pd.DataFrame({
+                "tick": [True] * len(passes),
+                "time": [p["t"].strftime("%Y-%m-%d %H:%M") for p in passes],
+                "pass": [up if p["dir"] == "A" else down for p in passes],
+                "file": [p["id"] for p in passes]}),
+                column_config={k: (st.column_config.CheckboxColumn if k == "tick"
+                                   else st.column_config.TextColumn)(v) for k, v in cols.items()},
+                disabled=["time", "pass", "file"], hide_index=True, width="stretch",
+                key=f"get_ticks_{st.session_state['_get_n']}")   # new search: all ticked again
+            chosen = [p for p, t in zip(passes, table["tick"]) if t]
+            st.caption(L["get_ticked"](len(chosen), len(passes)))
+            ready = bool(user and keyfile and chans and chosen)
             if not ready:
                 st.caption(L["get_need"])
             if st.button(L["get_go"], type="primary", disabled=not ready, key="get_go_btn"):
@@ -629,7 +637,7 @@ with tab_get:
                 with st.spinner(L["get_running"]):
                     try:
                         with contextlib.redirect_stdout(_LiveLog(st.empty())):
-                            res = amsr3_get.run(user, keyfile, area, chans, cover, passes,
+                            res = amsr3_get.run(user, keyfile, area, chans, cover, chosen,
                                                 inst, out_dir)
                         save_login(user, keyfile)    # reached only if the login worked
                         _keep("get", "result", res)

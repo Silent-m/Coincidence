@@ -2,7 +2,7 @@
 
 What changed for users, newest first.
 
-## Unreleased
+## 0.2.0 - 2026-12-24
 
 ### Added
 - Download tab: a small map beside each pass shows its strip across the area. No login and no extra traffic.

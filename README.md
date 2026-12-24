@@ -16,7 +16,7 @@ Currently supported:
 
 Developed on Kara-Bogaz-Gol (41.3 N, 53.6 E), but not tied to any area.
 
-Version 0.1.0 (December 2026). Each version is also a git tag (`v0.1.0`).
+Version 0.2.0 (December 2026). Each version is also a git tag (`v0.2.0`).
 
 ## Scripts
 

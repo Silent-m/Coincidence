@@ -223,10 +223,20 @@ def area_inputs(prefix):
         return None
 
 
+# The browser remembers these choices by their label. When the labels change (other
+# language, other instrument), the old label fits none of the new ones and the choice
+# is lost, so the choice itself is set again.
+def _keep_choices():
+    for k in list(st.session_state):
+        if (k in ("ps_form", "gs_form", "get_form", "pairs_pass", "gs_pairs", "map_set", "map_track")
+                or str(k).startswith(("get_chans_", "map_nc_"))):
+            st.session_state[k] = st.session_state[k]
+
+
 # ─── Sidebar ──────────────────────────────────────────────────────────────────
 with st.sidebar:
     _lang = st.selectbox("🌐 Language / Язык", ["English", "Русский"], index=1,
-                         label_visibility="collapsed", key="_lang_sel")
+                         label_visibility="collapsed", key="_lang_sel", on_change=_keep_choices)
     _L = "ru" if _lang == "Русский" else "en"
     L = _T[_L]   # shorthand accessor
     # Calendar of st.date_input: Streamlit takes the month names and the first day of
@@ -252,7 +262,7 @@ with st.sidebar:
     st.caption(L["folder"](HERE))
     st.caption(L["offline"])
     st.markdown("---")
-    with st.expander(L["adv"], expanded=False):
+    with st.expander(L["adv"], expanded=False, key="adv_box"):
         # stored as integer, language-independent: 0 = JAXA, 1 = NASA
         gmi_src = st.radio(L["adv_gmi"], [0, 1], key="adv_gmi", help=L["adv_gmi_help"],
                            format_func=lambda i: ["JAXA (G-Portal)", "NASA (Earthdata)"][i])
@@ -305,7 +315,7 @@ tab_pairs, tab_ice, tab_gmi, tab_get, tab_map = st.tabs(_tab_labels, key="_tab_k
 # ─── AMSR2 / AMSR3 pairs ──────────────────────────────────────────────────────
 with tab_pairs:
     st.caption(L["pairs_help"])
-    with st.expander(L["ps_title"], expanded=not files("*pairs*.csv", "pairs")):
+    with st.expander(L["ps_title"], expanded=not files("*pairs*.csv", "pairs"), key="ps_box"):
         st.caption(L["ps_help"])
         p0, p1 = date_inputs("ps", dt.date(2025, 8, 11), dt.datetime.now(dt.timezone.utc).date())
         ps_area = area_inputs("ps")
@@ -378,7 +388,8 @@ with tab_ice:
 # ─── GMI passes ───────────────────────────────────────────────────────────────
 with tab_gmi:
     st.caption(L["gmi_help"])
-    with st.expander(L["gs_title"], expanded=not files("gmi_passes*.csv", "gmi_passes")):
+    with st.expander(L["gs_title"], expanded=not files("gmi_passes*.csv", "gmi_passes"),
+                     key="gs_box"):
         src = ["jaxa", "nasa"][gmi_src]
         st.caption(L["gs_help"](src.upper()))
         today = dt.datetime.now(dt.timezone.utc).date()
@@ -459,7 +470,7 @@ with tab_map:
     c1, c2 = st.columns(2)
     # both stored as integers, language-independent (same pattern as Lerma)
     mi = c1.radio(L["get_inst"], list(range(len(MAP_INST))), horizontal=True, key="map_inst",
-                  format_func=lambda i: MAP_INST[i][0])
+                  format_func=lambda i: MAP_INST[i][0], on_change=_keep_choices)
     inst_name, pattern, kind, name_re, mod, sets = MAP_INST[mi]
     si = c2.radio(L["map_set"], [0, 1], horizontal=True, key="map_set",
                   format_func=lambda i: L["map_set_opt"](_freqs(sets[i])))
@@ -478,7 +489,8 @@ with tab_map:
         nc = st.selectbox(L["nc"](inst_name), ncs, format_func=nc_label, key=f"map_nc_{kind}")
         tracks = [""] + files("bathy_*_atl13.csv", "bathy")
         first = next((t for t in tracks if os.path.basename(t) == "bathy_20260618_1011_atl13.csv"), "")
-        track = st.selectbox(L["track"], tracks, key="map_track", index=tracks.index(first),
+        st.session_state.setdefault("map_track", first)
+        track = st.selectbox(L["track"], tracks, key="map_track",
                              format_func=lambda n: n or L["no_track"])
         shores = files("*shoreline*.csv", "shoreline")
         shore = st.selectbox(L["shore"], shores, key="map_shore") if shores else ""
@@ -573,7 +585,8 @@ with tab_get:
     d0, d1 = date_inputs("get", dt.date(2025, 9, 18), dt.date(2025, 9, 18))
     area = area_inputs("get")
     cover = st.slider(L["get_cover"], 5, 100, 90, step=5, key="get_cover")
-    chans = st.multiselect(L["get_chans"], list(inst["channels"]), default=inst["default"],
+    st.session_state.setdefault(f"get_chans_{inst_key}", list(inst["default"]))
+    chans = st.multiselect(L["get_chans"], list(inst["channels"]),
                            format_func=L["ghz"], key=f"get_chans_{inst_key}")
     if inst_key in ("AMSR2", "GMI"):
         st.caption(L[f"get_{inst_key.lower()}"])

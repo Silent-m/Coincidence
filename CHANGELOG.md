@@ -23,6 +23,7 @@ What changed for users, newest first.
 - If the saved list of ICESat-2 results (`icesat2_cache.json`) cannot be read, `icesat2.py` stops and leaves the file as it is.
 
 ### Fixed
+- Interface: when the language is switched, the chosen area form, channels and lists are kept, and an open search form stays open. The channels of the map are also kept when its instrument is changed.
 - Interface: a damaged results file gives a clear message.
 - Interface: the result line of a search or download stays on the page when the language is switched.
 - Searches in JAXA's catalogue: an incomplete reply now stops the search with a message. Before, passes could be missing without a warning.

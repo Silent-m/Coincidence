@@ -263,11 +263,11 @@ def find_amsr(inst, area, start, end):
     feats = []
     for t0, t1 in coincidence.month_chunks(start, end):
         try:
-            feats += coincidence.get_records(inst["dataset"], bbox, t0, t1)
+            feats += coincidence.get_records(inst["dataset"], bbox, t0 - coincidence.SEARCH_MARGIN,
+                                             t1 + coincidence.SEARCH_MARGIN)
         except SystemExit as e:                  # no answer, or an unusable reply
             raise GetError("catalogue", str(e)) from None
-    return [p for p in coincidence.to_passes(feats, inst["name"], area.centre[1])
-            if start <= p["t"] < end]
+    return coincidence.to_passes(feats, inst["name"], area.centre[1], period=(start, end))
 
 
 def remote_path(inst, p):
@@ -332,6 +332,15 @@ class Sftp:
         self.timed_out = True
         self.p.kill()
 
+    def drop(self):
+        """Close the connection at once. Needed after a failed read: replies to the other
+        requests may still come and would be taken for answers about the next file."""
+        try:
+            self.p.kill()
+            self.p.wait(timeout=10)
+        except Exception:
+            pass
+
     def alive(self):
         return self.p.poll() is None
 
@@ -394,7 +403,15 @@ class Sftp:
         self._recv()
 
     def read(self, handle, offset, size, together=16):
-        """Bytes [offset, offset + size); up to `together` requests in flight."""
+        """Bytes [offset, offset + size); up to `together` requests in flight.
+        After any error the connection is closed."""
+        try:
+            return self._read(handle, offset, size, together)
+        except Exception:
+            self.drop()
+            raise
+
+    def _read(self, handle, offset, size, together):
         self.nreads += 1
         out = bytearray(size)
         todo = [(o, min(REQ, offset + size - o)) for o in range(offset, offset + size, REQ)]
@@ -932,8 +949,9 @@ def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], ou
     """Download the area of every pass in `passes`.
     Returns a summary: {"files": [...], "passes": [{"pass", "status", "kind", "detail",
     "files"}], "mb": ...}; status is "written", "skipped" (kind no_pixel / low_cover) or
-    "failed" (kind = reason code). Raises GetError if nothing can be done at all
-    (no connection, key refused, unknown server key ...)."""
+    "failed" (kind = reason code). If the connection is lost and a new login fails, the
+    remaining passes are "failed" too. Raises GetError if nothing can be done at all
+    (first login fails, key refused, unknown server key ...)."""
     out = {"files": [], "passes": [], "mb": 0.0}
     if not passes:
         print("No pass to download.")
@@ -949,14 +967,29 @@ def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], ou
     cmd = ssh_command(user, key, host, port, debug)
     t0, got = time.time(), 0
     s = connect(cmd, tries, wait, debug)
+    lost = None                                  # GetError of a later login that failed
     try:
         for i, p in enumerate(passes, 1):
             print(f"[{i}/{len(passes)}] {p['t']:%Y-%m-%d %H:%M} "
                   f"{pass_name(inst, p).strip()}  {p['id']}", flush=True)
             b0, n0, ta = s.nbytes, s.nreads, time.time()
             rec = {"pass": p, "status": "failed", "kind": "other", "detail": "", "files": []}
+            if lost:
+                rec.update(kind=lost.kind, detail="not tried: no connection any more")
+                out["passes"].append(rec)
+                print("  not tried: no connection any more", flush=True)
+                continue
             for attempt in (1, 2):
                 try:
+                    if not s.alive():                   # lost before: log in again
+                        got += s.nbytes
+                        s.nbytes = s.nreads = b0 = n0 = 0
+                        s.quit()
+                        try:
+                            s = connect(cmd, tries, wait, debug)
+                        except GetError as e:
+                            lost = e
+                            raise
                     status, r = read_pass(s, inst, p, area, chans, min_cover, max_mb)
                     if status == "ok":
                         rec.update(status="written", kind="", files=write_pass(r, p, area, out_dir, inst))
@@ -973,13 +1006,7 @@ def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], ou
                     rec.update(kind="server_cut" if not s.timed_out else "timeout",
                                detail="\n".join([f"{type(e).__name__}: {e}"] + list(s.said)[-5:]))
                     print(f"  FAILED: {type(e).__name__}: {e}", flush=True)
-                    if s.alive() or attempt == 2:
-                        break
-                    got += s.nbytes
-                    s.nbytes = 0
-                    s.quit()
-                    s = connect(cmd, tries, wait, debug)   # GetError here ends the run
-                    b0, n0 = 0, 0
+                    s.drop()                            # never go on with a doubtful connection
             out["passes"].append(rec)
             out["files"] += rec["files"]
             print(f"  read {(s.nbytes - b0) / 1e6:.2f} MB in {s.nreads - n0} pieces, "

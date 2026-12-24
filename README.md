@@ -9,7 +9,7 @@ Currently supported:
 |---|---|---|---|
 | AMSR2 (microwave radiometer) | GCOM-W | JAXA G-Portal | L1B / L1R |
 | AMSR3 (microwave radiometer) | GOSAT-GW | JAXA G-Portal | L1B / L1R |
-| GMI (microwave radiometer) | GPM Core Observatory | JAXA G-Portal (search), NASA Earthdata | 1BGMI (search and map), 1CGMI (search) |
+| GMI (microwave radiometer) | GPM Core Observatory | JAXA G-Portal, NASA Earthdata (search only) | 1BGMI (search, download and map), 1CGMI (search) |
 | ATLAS (photon-counting lidar) | ICESat-2 | NASA Earthdata | ATL13, ATL03, ATL08 |
 | MODIS (infrared radiometer) | Aqua, Terra | NASA Earthdata | MxD11_L2, MxD07_L2, L2P |
 | VIIRS (infrared radiometer) | SNPP, NOAA-20, NOAA-21 | NASA Earthdata | VNP21 / VJ121 / VJ221, L2P |

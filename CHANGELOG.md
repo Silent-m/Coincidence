@@ -23,6 +23,10 @@ What changed for users, newest first.
 - If the saved list of ICESat-2 results (`icesat2_cache.json`) cannot be read, `icesat2.py` stops and leaves the file as it is.
 
 ### Fixed
+- AMSR2 / AMSR3 searches: passes just after midnight UTC are no longer missed, and only passes inside the chosen days are listed. A pair belongs to the day of its AMSR2 pass.
+- Download: if the connection is lost and a new login fails, the summary still shows the passes already written; the others are listed as failed.
+- Download: after a read error the program logs in again and tries the pass once more. Before, the passes after it could be reported as "not found".
+- `coincidence.py` and `gmi_search.py`: a wrong date, or a last day before the first day, gives a clear message.
 - Interface: when the language is switched, the chosen area form, channels and lists are kept, and an open search form stays open. The channels of the map are also kept when its instrument is changed.
 - Interface: a damaged results file gives a clear message.
 - Interface: the result line of a search or download stays on the page when the language is switched.

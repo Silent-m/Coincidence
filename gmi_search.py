@@ -231,9 +231,14 @@ def main():
     except ValueError as e:
         ap.error(str(e))
 
-    d0 = datetime.strptime(args.start, "%Y-%m-%d").date()
-    d1 = (datetime.strptime(args.end, "%Y-%m-%d").date() if args.end
-          else datetime.now(timezone.utc).date())
+    try:
+        d0 = datetime.strptime(args.start, "%Y-%m-%d").date()
+        d1 = (datetime.strptime(args.end, "%Y-%m-%d").date() if args.end
+              else datetime.now(timezone.utc).date())
+    except ValueError:
+        ap.error("dates must look like 2025-09-18")
+    if d1 < d0:
+        ap.error("the last day (--end, default today) is before the first day (--start)")
     pairs = []
     if args.pairs:
         pairs = read_pairs(paths.find(args.pairs, "pairs"), args.all_pairs)

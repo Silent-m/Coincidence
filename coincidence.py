@@ -53,6 +53,8 @@ AMSR3_ID = {"L1B": "31001001", "L1R": "31001002"}
 INCLINATION = {"AMSR2": 98.19, "AMSR3": 98.06}      # orbit inclination, deg
 HALF_ORBIT_MIN = (45.0, 56.0)   # a full half-orbit scene lasts ~49-51 min
 PAIR_WINDOW_MIN = 100.0         # same-direction passes farther apart are not a pair
+SEARCH_MARGIN = timedelta(hours=3)   # asked before and after the period: a pass just after
+                                # midnight belongs to a file that began the day before
 RECEIVED = 0                    # bytes received from the catalogue in this run
 KM = 111.32                     # km per degree of latitude
 R_EARTH = 6371.0                # km
@@ -379,13 +381,14 @@ def get_records(dataset_id, bbox, t0, t1):
     sys.exit(f"G-Portal catalogue: more than {MAX_PAGES} pages for one month - stopped")
 
 
-def search(dataset_id, box, start, end, label):
-    """All granules of a dataset whose footprint touches the box (W, E, S, N)."""
+def search(dataset_id, box, start, end, label, margin=timedelta(0)):
+    """All granules of a dataset whose footprint touches the box (W, E, S, N).
+    margin: time asked in addition before and after."""
     W, E, S, N = box
     bbox = "%.3f,%.3f,%.3f,%.3f" % (W, S, E, N)
     feats = []
     for t0, t1 in month_chunks(start, end):
-        feats += get_records(dataset_id, bbox, t0, t1)
+        feats += get_records(dataset_id, bbox, t0 - margin, t1 + margin)
         print(f"  {label} {t0:%Y-%m}: {len(feats)} granules so far", flush=True)
     return feats
 
@@ -400,8 +403,9 @@ def overpass_time(begin, end, direction, lat, incl):
     return begin + (end - begin) * frac
 
 
-def to_passes(feats, sensor, lat, grid=None):
+def to_passes(feats, sensor, lat, grid=None, period=None):
     """Catalogue records -> one pass per (direction, start minute).
+    period (first, last): only passes with their time over the area in [first, last).
     grid (from make_grid): also the part of the area inside the outline ("cover")."""
     best = {}
     skipped = 0
@@ -422,11 +426,14 @@ def to_passes(feats, sensor, lat, grid=None):
         if direction not in ("A", "D"):
             skipped += 1
             continue
+        t = overpass_time(begin, end, direction, lat, INCLINATION[sensor])
+        if period and not period[0] <= t < period[1]:
+            continue
         minutes = (end - begin).total_seconds() / 60.0
         full = HALF_ORBIT_MIN[0] <= minutes <= HALF_ORBIT_MIN[1]
         rec = {
             "id": gid, "dir": direction, "begin": begin, "end": end,
-            "t": overpass_time(begin, end, direction, lat, INCLINATION[sensor]),
+            "t": t,
             "full": full,
             "quality": str(gpp.get("totalQualityCode") or ""),
             "url": str((p.get("product") or {}).get("fileName") or ""),
@@ -462,17 +469,20 @@ def pair_up(p2, p3):
 def find_pairs(area, start, end, level="L1B", min_cover=0.0, amsr3_id=None):
     """Search both sensors over the area and pair the passes. A pass is left out if
     less than min_cover % of the area is inside its outline (a pass without an
-    outline in the catalogue is kept). Stops (SystemExit) if the catalogue fails."""
+    outline in the catalogue is kept). A pair belongs to the day of its AMSR2 pass; its
+    AMSR3 pass may lie just outside the period. Stops (SystemExit) if the catalogue fails."""
     ids = {"AMSR2": AMSR2_ID[level], "AMSR3": amsr3_id or AMSR3_ID[level]}
     print(f"Datasets: AMSR2 {ids['AMSR2']}, AMSR3 {ids['AMSR3']}  ({level})")
     print(f"Area: {area.text()}   Period: {start:%Y-%m-%d} .. {end - timedelta(days=1):%Y-%m-%d}"
           + (f"   at least {min_cover:g} % of the area inside each pass" if min_cover > 0 else ""),
           flush=True)
     grid = make_grid(area)
+    window = timedelta(minutes=PAIR_WINDOW_MIN)
+    periods = {"AMSR2": (start, end), "AMSR3": (start - window, end + window)}
     passes = {}
     for sensor in ("AMSR2", "AMSR3"):
-        feats = search(ids[sensor], area.bbox, start, end, sensor)
-        ps = to_passes(feats, sensor, area.centre[1], grid)
+        feats = search(ids[sensor], area.bbox, start, end, sensor, SEARCH_MARGIN)
+        ps = to_passes(feats, sensor, area.centre[1], grid, periods[sensor])
         known = sum(p["cover"] is not None for p in ps)
         passes[sensor] = [p for p in ps if p["cover"] is None or p["cover"] * 100 >= min_cover]
         print(f"  {sensor}: {len(ps)} overpasses, outline in the catalogue for {known}"
@@ -559,9 +569,14 @@ def main():
         ap.error(str(e))
 
     day = lambda s: datetime.strptime(s, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-    start = day(args.start)
-    end = (day(args.end) if args.end else
-           datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)) + timedelta(days=1)
+    try:
+        start = day(args.start)
+        end = (day(args.end) if args.end else
+               datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)) + timedelta(days=1)
+    except ValueError:
+        ap.error("dates must look like 2025-09-18")
+    if end <= start:
+        ap.error("the last day (--end, default today) is before the first day (--start)")
 
     if args.probe:
         ids = {"AMSR2": AMSR2_ID[args.level], "AMSR3": args.amsr3_id or AMSR3_ID[args.level]}

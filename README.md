@@ -31,6 +31,9 @@ Version 0.2.0 (December 2026). Each version is also a git tag (`v0.2.0`).
   whole files. Same area options; `--min-cover` is judged here from the real
   pixels. Writes one `.nc` per pass and one `.txt` per frequency.
   `--search-only` lists the passes without logging in. GMI: 10.65 to 89 GHz.
+- **`era5_get.py`** — downloads ERA5 sea level pressure and wind at 10 m
+  (hourly, 0.25 degrees) over a box from the Copernicus Climate Data Store, as
+  one `.nc` file. The size is checked before the download (`--max-mb`).
 - **`gmi_search.py`** — lists GMI passes over an area (box or circle) from
   JAXA's catalogue (default) or NASA's (`--source nasa`; needed for L1C), with the estimated time over the area, the direction and
   the part of the area covered, and compares them with the AMSR2/AMSR3 pairs
@@ -101,6 +104,7 @@ kept in subfolders:
 | `data/amsr3_subsets`, `data/amsr2_subsets`, `data/gmi_subsets` | area subsets written by `amsr3_get.py` |
 | `data/modis`, `data/viirs` | infrared files |
 | `data/gmi` | GMI files |
+| `data/era5` | ERA5 files written by `era5_get.py` |
 | `data/shoreline` | shoreline files; the one for Kara-Bogaz-Gol is included |
 | `data/IceSat-2` | ICESat-2 files read by `bathy_line.py` |
 | `results/pairs` | AMSR2/AMSR3 pair lists |
@@ -169,6 +173,10 @@ The language can be switched in the sidebar.
 - **NASA Earthdata** (https://urs.earthdata.nasa.gov/) for ICESat-2, MODIS
   and VIIRS data. The user name and password are asked at run time and never
   stored. The login token is sent only to `https` hosts under `nasa.gov`.
+- **Copernicus Climate Data Store** (https://cds.climate.copernicus.eu/) for
+  ERA5. Accept the licence once, at the bottom of the "Download" page of "ERA5
+  hourly data on single levels". Put the two lines `url: ...` and `key: ...`
+  from your profile page into a file `.cdsapirc` in your home folder.
 
 ## Examples
 
@@ -181,6 +189,7 @@ python amsr3_get.py --start 2025-09-18 --search-only
 python amsr3_get.py --start 2025-09-18 --user NAME --key "C:\keys\privatekey.key"
 python amsr3_get.py --inst AMSR2 --start 2025-09-18 --user NAME --key "C:\keys\privatekey.key"
 python amsr3_get.py --inst GMI --start 2025-10-18 --user NAME --key "C:\keys\privatekey.key"
+python era5_get.py --box 135 185 30 65 --start 2026-11-28 --end 2026-11-30
 python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"
 python bathy_line.py --lang ru
 python amsr3_map.py --nc GGWAM3_202510190831A033_S1BTBBGAZ01A26155.nc --lang ru

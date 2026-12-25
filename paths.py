@@ -21,6 +21,7 @@ FOLDERS = {
     "modis": "data/modis",
     "viirs": "data/viirs",
     "gmi": "data/gmi",
+    "era5": "data/era5",
     "shoreline": "data/shoreline",
     # results
     "pairs": "results/pairs",

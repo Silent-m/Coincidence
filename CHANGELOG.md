@@ -5,6 +5,7 @@ What changed for users, newest first.
 ## Unreleased
 
 ### Added
+- `era5_get.py`: downloads ERA5 sea level pressure and wind over an area (hourly, Copernicus account needed). The size is checked before the download.
 - Map tab: "Colour scale" sets the colours of each map by itself, the same for V and H, or fixed per channel for all instruments and dates (for land and water, or for open sea). The sliders now go from 50 to 350 K on every map.
 - The shoreline file of Kara-Bogaz-Gol is included, so the maps show the shoreline without any extra step.
 - Licence: MIT for the program. The shoreline file keeps the licence of its source (GSHHG, LGPL).

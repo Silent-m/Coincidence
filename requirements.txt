@@ -4,3 +4,4 @@ numpy
 matplotlib
 streamlit>=1.67
 pyhdf
+cdsapi>=0.7.7

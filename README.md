@@ -34,6 +34,10 @@ Version 0.2.0 (December 2026). Each version is also a git tag (`v0.2.0`).
 - **`era5_get.py`** — downloads ERA5 sea level pressure and wind at 10 m
   (hourly, 0.25 degrees) over a box from the Copernicus Climate Data Store, as
   one `.nc` file. The size is checked before the download (`--max-mb`).
+- **`himawari_get.py`** — downloads Himawari-9 infrared images (every 10
+  minutes, no account): only the chosen strips of the full image, 1 (north) to
+  10 (south). The sizes are checked before the download (`--max-mb`).
+  Standard library only.
 - **`gmi_search.py`** — lists GMI passes over an area (box or circle) from
   JAXA's catalogue (default) or NASA's (`--source nasa`; needed for L1C), with the estimated time over the area, the direction and
   the part of the area covered, and compares them with the AMSR2/AMSR3 pairs
@@ -105,6 +109,7 @@ kept in subfolders:
 | `data/modis`, `data/viirs` | infrared files |
 | `data/gmi` | GMI files |
 | `data/era5` | ERA5 files written by `era5_get.py` |
+| `data/himawari` | Himawari-9 images downloaded by `himawari_get.py` |
 | `data/shoreline` | shoreline files; the one for Kara-Bogaz-Gol is included |
 | `data/IceSat-2` | ICESat-2 files read by `bathy_line.py` |
 | `results/pairs` | AMSR2/AMSR3 pair lists |
@@ -190,6 +195,7 @@ python amsr3_get.py --start 2025-09-18 --user NAME --key "C:\keys\privatekey.key
 python amsr3_get.py --inst AMSR2 --start 2025-09-18 --user NAME --key "C:\keys\privatekey.key"
 python amsr3_get.py --inst GMI --start 2025-10-18 --user NAME --key "C:\keys\privatekey.key"
 python era5_get.py --box 135 185 30 65 --start 2026-11-28 --end 2026-11-30
+python himawari_get.py --time "2026-11-29 14:30" "2026-11-30 00:20" --strips 1 2
 python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"
 python bathy_line.py --lang ru
 python amsr3_map.py --nc GGWAM3_202510190831A033_S1BTBBGAZ01A26155.nc --lang ru

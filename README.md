@@ -38,6 +38,10 @@ Version 0.2.0 (December 2026). Each version is also a git tag (`v0.2.0`).
   minutes, no account): only the chosen strips of the full image, 1 (north) to
   10 (south). The sizes are checked before the download (`--max-mb`).
   Standard library only.
+- **`ascat_get.py`** — downloads ASCAT wind speed and direction over the sea
+  (Metop-B, Metop-C, 12.5 km) from NASA PO.DAAC: only the scan lines over a
+  box, as one `.nc` file per pass. `--whole` takes whole orbit files. Show
+  "copyright (year) EUMETSAT" with the data.
 - **`gmi_search.py`** — lists GMI passes over an area (box or circle) from
   JAXA's catalogue (default) or NASA's (`--source nasa`; needed for L1C), with the estimated time over the area, the direction and
   the part of the area covered, and compares them with the AMSR2/AMSR3 pairs
@@ -110,6 +114,7 @@ kept in subfolders:
 | `data/gmi` | GMI files |
 | `data/era5` | ERA5 files written by `era5_get.py` |
 | `data/himawari` | Himawari-9 images downloaded by `himawari_get.py` |
+| `data/ascat` | ASCAT wind files written by `ascat_get.py` |
 | `data/shoreline` | shoreline files; the one for Kara-Bogaz-Gol is included |
 | `data/IceSat-2` | ICESat-2 files read by `bathy_line.py` |
 | `results/pairs` | AMSR2/AMSR3 pair lists |
@@ -175,8 +180,8 @@ The language can be switched in the sidebar.
   Downloads use SFTP with a key file. The key is read only by `ssh` and is
   never stored by the scripts; the server key is checked before each
   connection.
-- **NASA Earthdata** (https://urs.earthdata.nasa.gov/) for ICESat-2, MODIS
-  and VIIRS data. The user name and password are asked at run time and never
+- **NASA Earthdata** (https://urs.earthdata.nasa.gov/) for ICESat-2, MODIS,
+  VIIRS and ASCAT data. The user name and password are asked at run time and never
   stored. The login token is sent only to `https` hosts under `nasa.gov`.
 - **Copernicus Climate Data Store** (https://cds.climate.copernicus.eu/) for
   ERA5. Accept the licence once, at the bottom of the "Download" page of "ERA5
@@ -196,6 +201,7 @@ python amsr3_get.py --inst AMSR2 --start 2025-09-18 --user NAME --key "C:\keys\p
 python amsr3_get.py --inst GMI --start 2025-10-18 --user NAME --key "C:\keys\privatekey.key"
 python era5_get.py --box 135 185 30 65 --start 2026-11-28 --end 2026-11-30
 python himawari_get.py --time "2026-11-29 14:30" "2026-11-30 00:20" --strips 1 2
+python ascat_get.py --sat C --time "2026-11-29 22:13" "2026-11-29 23:53" --box 143 190 40 64
 python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"
 python bathy_line.py --lang ru
 python amsr3_map.py --nc GGWAM3_202510190831A033_S1BTBBGAZ01A26155.nc --lang ru

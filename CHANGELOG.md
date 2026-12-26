@@ -2,7 +2,7 @@
 
 What changed for users, newest first.
 
-## Unreleased
+## 0.3.0 - 2026-12-26
 
 ### Added
 - Cyclone tab: follows the centre of a past cyclone from one place and time in ERA5 pressure, with a map and a table.
@@ -16,11 +16,13 @@ What changed for users, newest first.
 - `ascat_get.py`: downloads ASCAT wind speed and direction (Metop-B, Metop-C), only the part of a pass over an area. NASA Earthdata account needed.
 - `himawari_get.py`: downloads Himawari-9 infrared images (cloud temperature), only the strips needed. No account. The sizes are checked before the download.
 - `era5_get.py`: downloads ERA5 sea level pressure and wind over an area (hourly, Copernicus account needed). The size is checked before the download.
+- Map tab: draws the areas saved by the Download tab (`data/..._subsets`) too. They are in the file list, marked "downloaded area"; each channel in the file has its own box, and the map area is filled in from the file.
 - Map tab: "Colour scale" sets the colours of each map by itself, the same for V and H, or fixed per channel for all instruments and dates (for land and water, or for open sea). The sliders now go from 50 to 350 K on every map.
 - The shoreline file of Kara-Bogaz-Gol is included, so the maps show the shoreline without any extra step.
 - Licence: MIT for the program. The shoreline file keeps the licence of its source (GSHHG, LGPL).
 
 ### Changed
+- Map tab: the shoreline file is now chosen in "Advanced settings" in the sidebar.
 - The Download tab is now the last tab on the right.
 - The Exit button also closes the browser tab of the program, where the browser allows it.
 - The Russian texts of the interface, maps and pictures are rewritten in clearer language.
@@ -32,9 +34,6 @@ What changed for users, newest first.
 - `himawari_get.py`: after a lost connection the message names the unfinished file.
 - Cyclone tab: for a cyclone just east of the 180 meridian, the suggested ERA5 area is no longer cut at 180.
 - Maps outside Kara-Bogaz-Gol: the title gives the box (for example "50-60 N, 160-175 E") instead of "Kara-Bogaz-Gol", and the shoreline is drawn there too, from the world shoreline file.
-
-### Known limits
-- Areas saved by the Download tab (`data/..._subsets`) cannot be drawn in the interface yet.
 
 ## 0.2.0 - 2026-12-24
 

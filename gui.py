@@ -37,6 +37,7 @@ import era5_get
 import gmi_map
 import pass_preview
 import paths
+import subset_map
 import track_depth
 from locales import _T
 from version import VERSION
@@ -261,7 +262,7 @@ def _keep_choices():
     for k in list(st.session_state):
         if (k in ("ps_form", "gs_form", "get_form", "pairs_pass", "gs_pairs", "map_set", "map_track",
                   "map_scale", "map_region", "cy_pick")
-                or str(k).startswith(("get_chans_", "map_nc_", "cm_on_"))):
+                or str(k).startswith(("get_chans_", "map_nc_", "map_ch_", "cm_on_"))):
             st.session_state[k] = st.session_state[k]
 
 
@@ -298,6 +299,8 @@ with st.sidebar:
         # stored as integer, language-independent: 0 = JAXA, 1 = NASA
         gmi_src = st.radio(L["adv_gmi"], [0, 1], key="adv_gmi", help=L["adv_gmi_help"],
                            format_func=lambda i: ["JAXA (G-Portal)", "NASA (Earthdata)"][i])
+        shores = files("*shoreline*.csv", "shoreline")  # for the Map tab
+        shore = st.selectbox(L["shore"], shores, key="map_shore", help=L["shore_help"]) if shores else ""
     st.markdown("---")
     if st.button(L["btn_help"], width="stretch", key="k_help"):
         st.session_state["_show_help"] = True
@@ -499,6 +502,20 @@ def _freqs(chans):
     return [a if isinstance(b, dict) else b for a, b in chans]  # GMI: (GHz, channels), AMSR3: (code, GHz)
 
 
+@st.cache_data(show_spinner=False)
+def _read_subset(path, mtime):  # mtime: read again only if the file has changed
+    try:
+        return subset_map.info(path)
+    except Exception:  # damaged or another kind of file
+        return None
+
+
+def subset_info(name):
+    """Channels and box of a downloaded area (see subset_map.info), None if it cannot be read."""
+    path = os.path.join(HERE, name)
+    return _read_subset(path, os.path.getmtime(path)) if os.path.isfile(path) else None
+
+
 with tab_map:
     st.caption(L["map_help"])
     c1, c2 = st.columns(2)
@@ -506,13 +523,19 @@ with tab_map:
     mi = c1.radio(L["get_inst"], list(range(len(MAP_INST))), horizontal=True, key="map_inst",
                   format_func=lambda i: MAP_INST[i][0], on_change=_keep_choices)
     inst_name, pattern, kind, name_re, mod, sets = MAP_INST[mi]
-    si = c2.radio(L["map_set"], [0, 1], horizontal=True, key="map_set",
-                  format_func=lambda i: L["map_set_opt"](_freqs(sets[i])))
-    ncs = files(pattern, kind)
+    subsets = files(f"{kind}_*.nc", f"{kind}_subsets")  # areas saved by the Download tab
+    ncs = files(pattern, kind) + subsets
     if not ncs:
         st.info(L["no_files"](pattern))
     else:
         def nc_label(n):
+            if n in subsets:
+                m, got = re.search(subset_map.NAME, os.path.basename(n)), subset_info(n)
+                if not (m and got):
+                    return f"{L['subset']} — {n}"
+                _, y, mo, d, h, mi_, ad = m.groups()
+                return (f"{y}-{mo}-{d} {h}:{mi_}, {L['asc' if ad == 'A' else 'desc']} — {L['subset']}, "
+                        f"{L['map_set_opt'](_freqs(got[0]))} — {n}")
             m = re.search(name_re, n)
             if not m:
                 return n
@@ -521,22 +544,52 @@ with tab_map:
             return f"{y}-{mo}-{d} {h}:{mi_}, {way} — {n}"
 
         nc = st.selectbox(L["nc"](inst_name), ncs, format_func=nc_label, key=f"map_nc_{kind}")
+        subset = subset_info(nc) if nc in subsets else None
+        # channels, beside the instrument: a set for a whole file, a box for each one in an area
+        if nc not in subsets:
+            si = c2.radio(L["map_set"], [0, 1], horizontal=True, key="map_set",
+                          format_func=lambda i: L["map_set_opt"](_freqs(sets[i])))
+            chans = sets[si]
+        else:
+            st.session_state["map_set"] = st.session_state.get("map_set", 0)  # kept while not shown
+            chans = []
+            if subset is None:
+                st.error(L["map_fail"](nc))
+            else:
+                c2.caption(L["map_set"])
+                places = c2.columns(3)
+                for i, (ch, freq) in enumerate(subset[0]):
+                    key = f"map_ch_{nc}_{ch}"
+                    st.session_state.setdefault(key, True)
+                    if places[i % 3].checkbox(L["ghz"](freq), key=key):
+                        chans.append((ch, freq))
+                if not chans:
+                    st.warning(L["map_no_ch"])
         tracks = [""] + files("bathy_*_atl13.csv", "bathy")
         first = next((t for t in tracks if os.path.basename(t) == "bathy_20260618_1011_atl13.csv"), "")
         st.session_state.setdefault("map_track", first)
         track = st.selectbox(L["track"], tracks, key="map_track",
                              format_func=lambda n: n or L["no_track"])
-        shores = files("*shoreline*.csv", "shoreline")
-        shore = st.selectbox(L["shore"], shores, key="map_shore") if shores else ""
 
+        # A downloaded area fills in its own box; with a whole file the box used before comes back.
+        keys = ("box_w", "box_e", "box_s", "box_n")
+        for k, v in zip(keys, (52.3, 55.2, 40.2, 42.7)):
+            st.session_state.setdefault(k, v)
+        box_of, last = (nc if subset else ""), st.session_state.get("_box_of", "")
+        if box_of != last:
+            if not last:
+                st.session_state["_box_whole"] = [st.session_state[k] for k in keys]
+            for k, v in zip(keys, subset[1] if subset else st.session_state["_box_whole"]):
+                st.session_state[k] = v
+            st.session_state["_box_of"] = box_of
         st.markdown(L["box"])
         cw, ce, cs, cn = st.columns(4)
-        W = cw.number_input(L["west"], value=52.3, step=0.1, format="%.2f", key="box_w")
-        E = ce.number_input(L["east"], value=55.2, step=0.1, format="%.2f", key="box_e")
-        S = cs.number_input(L["south"], value=40.2, step=0.1, format="%.2f", key="box_s")
-        N = cn.number_input(L["north"], value=42.7, step=0.1, format="%.2f", key="box_n")
+        W = cw.number_input(L["west"], step=0.1, format="%.2f", key="box_w")
+        E = ce.number_input(L["east"], step=0.1, format="%.2f", key="box_e")
+        S = cs.number_input(L["south"], step=0.1, format="%.2f", key="box_s")
+        N = cn.number_input(L["north"], step=0.1, format="%.2f", key="box_n")
 
-        if st.button(L["draw"], type="primary", key="map_draw"):
+        if st.button(L["draw"], type="primary", key="map_draw", disabled=not chans):
             if not (W < E and S < N):
                 st.error(L["box_bad"])
             else:
@@ -547,14 +600,14 @@ with tab_map:
                     for k in ("_map_png", "_depth_png"):  # and their pictures
                         st.session_state.pop(k, None)
                     try:
-                        fig, out = mod.draw_map(
+                        fig, out = (subset_map if subset else mod).draw_map(
                             os.path.join(HERE, nc),
                             os.path.join(HERE, shore) if shore else "none",
                             os.path.join(HERE, track) if track else "none",
-                            [W, E, S, N], lang=_L, channels=sets[si])
+                            [W, E, S, N], lang=_L, channels=chans)
                         st.session_state["_map"] = (fig, out, nc, _L)
                         st.session_state["_spans"] = amsr3_map.panels(fig)
-                        st.session_state["_map_freqs"] = [float(x) for x in _freqs(sets[si])]
+                        st.session_state["_map_freqs"] = [subset_map.ghz(x) for x in _freqs(chans)]
                         st.session_state["_map_n"] = st.session_state.get("_map_n", 0) + 1
                     except SystemExit as e:  # the script stops with a message
                         st.error(str(e))
@@ -583,6 +636,11 @@ with tab_map:
                                   format_func=lambda i: L["region_opt"][i], help=L["region_help"])
             else:
                 st.session_state["map_region"] = region  # remembered while it is not shown
+            fixed = ("land_water", "open_sea")[region]
+            no_fixed = [f for f in st.session_state["_map_freqs"]
+                        if amsr3_map.fixed_span(fixed, f, 0) is None]
+            if scale == 2 and no_fixed:
+                st.caption(L["no_fixed"](L["map_set_opt"]([f"{f:g}" for f in no_fixed])))
 
             # colour span of each panel; the file is not read again. A new map or another
             # scale gets new sliders (numbers in the key), so the handles start afresh.
@@ -591,9 +649,10 @@ with tab_map:
                       for title, im, lo, hi in st.session_state["_spans"]]
             spans = []
             for k, (title, im, lo, hi, row, col) in enumerate(panels):
-                if scale == 2:
-                    a, b = amsr3_map.fixed_span(("land_water", "open_sea")[region],
-                                                st.session_state["_map_freqs"][row], col)
+                span = (amsr3_map.fixed_span(fixed, st.session_state["_map_freqs"][row], col)
+                        if scale == 2 else None)
+                if span:
+                    a, b = span
                 else:
                     same = [q for q in panels if q[4] == row] if scale == 1 else [panels[k]]
                     a = math.floor(min(q[2] for q in same))

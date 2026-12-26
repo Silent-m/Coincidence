@@ -22,7 +22,7 @@ downloaded by hand).
 
 Developed on Kara-Bogaz-Gol (41.3 N, 53.6 E), but not tied to any area.
 
-Version 0.2.0 (December 2026). Each version is also a git tag (`v0.2.0`).
+Version 0.3.0 (December 2026). Each version is also a git tag (`v0.3.0`).
 
 ## Scripts
 
@@ -81,6 +81,8 @@ Version 0.2.0 (December 2026). Each version is also a git tag (`v0.2.0`).
 - **`gmi_map.py`** — the same map from a local GMI L1B file, version 08
   (23.8 V, 36.64 V and H; `--set 10-89` for 10.65 and 89 GHz). GMI has no H
   channel at 23.8 GHz.
+- **`subset_map.py`** — the same map from an area saved by `amsr3_get.py` or the
+  Download tab, for the Map tab (not started by itself).
 - **`cyclone.py`** — finds and draws the path of a cyclone centre in the ERA5
   pressure files, and searches JAXA's catalogue for the passes over it, for the
   Cyclone tab (not started by itself).
@@ -179,10 +181,16 @@ The interface can be used from this computer only. Tabs:
   goes to `results/gmi_passes`), and the saved lists. "Advanced settings" in the
   sidebar chooses the catalogue: JAXA (default) or NASA.
 - **Map** — AMSR3, AMSR2 or GMI map from a local file, with a choice of
-  channels. The colours go from violet (cold) to red (warm); two handles per
-  panel set the lowest and highest temperature of the colours. "Colour scale"
+  channels. The areas saved by the Download tab (`data/..._subsets`) are in the
+  same file list, marked "downloaded area": each channel in the file has its own
+  box, and the map area is filled in from the file (for a circle, the rectangle
+  around it). Missing pixels are grey there. The colours go from violet (cold)
+  to red (warm); two handles per panel set the lowest and highest
+  temperature of the colours. "Colour scale"
   starts them from each map itself, the same for V and H, or fixed per channel
-  (the same for all instruments and dates; for land and water, or for open sea). "Save PNG"
+  (the same for all instruments and dates; for land and water, or for open sea;
+  18.7 GHz has no fixed colours yet and keeps its own). The shoreline file is
+  chosen in "Advanced settings" in the sidebar. "Save PNG"
   writes the map to `results/maps`. With an ICESat-2 track,
   the depth picture of that track follows under the map; its button
   downloads it through the browser (nothing is written to the folder).
@@ -208,8 +216,8 @@ The interface can be used from this computer only. Tabs:
   hour, precipitation of the hour with the pass and of the 24 hours before.
   Maps without data are left out, and the tab shows the command that downloads them.
 - **Download** — AMSR3, AMSR2 or GMI area download over SFTP (as `amsr3_get.py`).
-  Only the passes ticked in the list are downloaded. The downloaded areas
-  (`data/..._subsets`) cannot be drawn in the interface yet. A small map beside each pass
+  Only the passes ticked in the list are downloaded. The Map tab draws the
+  downloaded areas (`data/..._subsets`). A small map beside each pass
   shows its strip across the area; it is drawn from the outline in JAXA's catalogue,
   so the edge of the strip is an estimate (about 25 km for GMI). The shoreline of
   these maps is Natural Earth, 1:50 million (public domain). The

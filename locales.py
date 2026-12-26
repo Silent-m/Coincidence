@@ -78,15 +78,21 @@ _T = {
   "gs_only":      "Only passes close to both AMSR2 and AMSR3",
   # map
   "map_help":     ("Brightness temperature, V and H polarisation, from a local AMSR3, AMSR2 "
-                   "or GMI L1B file. Violet is cold (water), red is warm (land). Black line: shoreline. "
-                   "White dots: ICESat-2 track. Grey: AMSR3 pixels left out because of radio "
-                   "interference. GMI has no H channel at 23.8 GHz."),
+                   "or GMI L1B file, or from an area saved by the Download tab. Violet is cold (water), "
+                   "red is warm (land). Black line: shoreline. White dots: ICESat-2 track. Grey: AMSR3 "
+                   "pixels left out because of radio interference; in a downloaded area, all missing "
+                   "pixels. GMI has no H channel at 23.8 GHz."),
+  "subset":       "downloaded area",
+  "map_no_ch":    "Tick at least one channel.",
+  "no_fixed":     lambda f: f"No fixed colours have been measured for {f}: each of these maps keeps its own scale.",
   "nc":           lambda inst: f"{inst} L1B file",
   "map_set":      "Channels",
   "map_set_opt":  lambda fs: " / ".join(fs) + " GHz",
   "track":        "ICESat-2 track to show on the map",
   "no_track":     "No track",
   "shore":        "Shoreline file",
+  "shore_help":   ("Used in the Map tab. Where this file does not reach, the world shoreline is "
+                   "drawn. A new choice shows after \"Draw map\"."),
   "box":          "Map area, degrees",
   "west": "West", "east": "East", "south": "South", "north": "North",
   "box_bad":      "West must be less than East, and South less than North.",
@@ -459,15 +465,23 @@ _T = {
   "gs_only":      "Только пролёты, близкие по времени и к AMSR2, и к AMSR3",
   # map
   "map_help":     ("Радиояркостная температура на поляризациях V и H по файлу L1B прибора AMSR3, AMSR2 "
-                   "или GMI. Фиолетовый цвет соответствует низкой температуре (вода), красный — высокой "
-                   "(суша). Чёрная линия — берег, белые точки — трасса ICESat-2. Серым показаны пиксели "
-                   "AMSR3, исключённые из-за радиопомех. У GMI на частоте 23,8 ГГц нет канала H."),
+                   "или GMI либо по району, сохранённому на вкладке «Загрузка». Фиолетовый "
+                   "цвет соответствует низкой температуре (вода), красный — высокой (суша). Чёрная "
+                   "линия — берег, белые точки — трасса ICESat-2. Серым показаны пиксели "
+                   "AMSR3, исключённые из-за радиопомех, а на карте загруженного района — все пиксели "
+                   "без данных. У GMI на частоте 23,8 ГГц нет канала H."),
+  "subset":       "загруженный район",
+  "map_no_ch":    "Отметьте хотя бы один канал.",
+  "no_fixed":     lambda f: f"Для {f} постоянная шкала пока не определена: у каждой из этих карт своя шкала.",
   "nc":           lambda inst: f"Файл {inst} L1B",
   "map_set":      "Каналы",
   "map_set_opt":  lambda fs: " / ".join(f.replace(".", ",") for f in fs) + " ГГц",
   "track":        "Трасса ICESat-2 на карте",
   "no_track":     "Не показывать",
   "shore":        "Файл береговой линии",
+  "shore_help":   ("Используется на вкладке «Карта». За пределами района, который охватывает этот файл, "
+                   "показана береговая линия всего мира. Чтобы новый выбор появился на карте, нажмите "
+                   "«Построить карту»."),
   "box":          "Границы карты, градусы",
   "west": "Запад", "east": "Восток", "south": "Юг", "north": "Север",
   "box_bad":      "Западная граница должна быть меньше восточной, а южная — меньше северной.",

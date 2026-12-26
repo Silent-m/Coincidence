@@ -407,9 +407,11 @@ def panels(fig):
 
 def fixed_span(region, freq, p):
     """Fixed colour span (lowest, highest), K, of the channel nearest to freq (GHz), the same
-    for all instruments. region: "land_water" or "open_sea"; p: 0 = V, 1 = H."""
+    for all instruments. region: "land_water" or "open_sea"; p: 0 = V, 1 = H.
+    None if no channel within 2 GHz was measured (18.7 GHz)."""
     table = FIXED[region]
-    return table[min(table, key=lambda f: abs(f - freq))][p]
+    near = min(table, key=lambda f: abs(f - freq))
+    return table[near][p] if abs(near - freq) <= 2 else None
 
 
 def set_span(im, low, high, lowest, highest):

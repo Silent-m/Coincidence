@@ -208,7 +208,10 @@ _T = {
       "write":        "The result could not be written (disk full, or no permission in the folder).",
   }.get(kind, "Unexpected error: see the technical details."),
   "get_details":  "Technical details",
-  "get_result":   lambda w, sk, f, mb: (f"Passes written: {w}, skipped: {sk}, failed: {f}. "
+  "get_have":     lambda n, m: f"Already there: {n} of the {m} ticked passes. They are not downloaded again.",
+  "get_there":    "Already there, not downloaded again:",
+  "ghz_list":     lambda names: f"{names} GHz",
+  "get_result":   lambda w, h, sk, f, mb: (f"Passes written: {w}, already there: {h}, skipped: {sk}, failed: {f}. "
                                         f"Read {mb:.1f} MB."),
   "get_skip_no_pixel": "no pixel in the area",
   "get_skip_low_cover": "too little of the area has data",
@@ -305,9 +308,13 @@ _T = {
                    "cyclone inside their swath. The centre moves: its place at the time of each pass is "
                    "used. Passes up to 30 minutes before the first or after the last hour of the path count "
                    "too, with the centre at its place at that hour. "
-                   "Only the catalogue is asked: no data are downloaded, no account is needed."),
+                   "Only the catalogue is asked: no data are downloaded, no account is needed. "
+                   "The list is saved: for the same path it appears at once, without internet."),
   "cy_pass_found": lambda n, mb: (f"Passes found: {n}. The times are estimates, good to a few minutes. "
                                   f"Received from the catalogue: {mb:.2f} MB."),
+  "cy_pass_saved": lambda n, t, button: (f"Passes found: {n}. The times are estimates, good to a few minutes. "
+                                         f"This is the saved list of the search of {t} UTC, shown without "
+                                         f"internet. To ask JAXA's catalogue again, click \"{button}\"."),
   "cy_pass_unknown": lambda n: f"Files left out because the catalogue gives no usable time or outline: {n}.",
   "cy_pass_maps": lambda km: (f"Map: blue is the swath, the red circle is {km} km around the centre, the dark "
                               "line is the shoreline. Double-click a map to enlarge it. The edge of the "
@@ -607,7 +614,10 @@ _T = {
       "write":        "Не удалось сохранить результат: диск заполнен или нет прав на запись в папку.",
   }.get(kind, "Непредвиденная ошибка. Подробности — в технических сведениях."),
   "get_details":  "Технические сведения",
-  "get_result":   lambda w, sk, f, mb: (f"Пролётов сохранено: {w}, пропущено: {sk}, "
+  "get_have":     lambda n, m: f"Уже есть на диске: {n} из {m} отмеченных пролётов. Повторно они не загружаются.",
+  "get_there":    "Уже есть на диске, повторно не загружались:",
+  "ghz_list":     lambda names: "; ".join(n.replace(".", ",") for n in names.split(", ")) + " ГГц",
+  "get_result":   lambda w, h, sk, f, mb: (f"Пролётов сохранено: {w}, уже есть на диске: {h}, пропущено: {sk}, "
                                         f"не удалось загрузить: {f}. Получено "
                                         + f"{mb:.1f}".replace(".", ",") + " МБ."),
   "get_skip_no_pixel": "в район не попал ни один пиксель",
@@ -707,10 +717,15 @@ _T = {
                    "попадал в полосу обзора. Движение центра учитывается: его положение берётся на момент "
                    "каждого пролёта. Учитываются и пролёты не более чем за 30 минут до начала траектории или "
                    "после её конца: для них берётся положение центра в её первый или последний час. "
-                   "Сами данные не загружаются, учётная запись не нужна."),
+                   "Сами данные не загружаются, учётная запись не нужна. Список сохраняется: для той же "
+                   "траектории он появляется сразу, без интернета."),
   "cy_pass_found": lambda n, mb: (f"Найдено пролётов: {n}. Время указано приближённо, с точностью до "
                                   "нескольких минут. Получено из каталога: "
                                   + f"{mb:.2f}".replace(".", ",") + " МБ."),
+  "cy_pass_saved": lambda n, t, button: (f"Найдено пролётов: {n}. Время указано приближённо, с точностью до "
+                                         f"нескольких минут. Это сохранённый список, поиск выполнен {t} UTC; "
+                                         f"интернет не использовался. Чтобы снова обратиться к каталогу JAXA, "
+                                         f"нажмите «{button}»."),
   "cy_pass_unknown": lambda n: ("Не учтены файлы, для которых в каталоге нет пригодных данных о времени "
                                 f"или границах полосы обзора: {n}."),
   "cy_pass_maps": lambda km: (f"На карте: голубая полоса — полоса обзора, красный круг — {km} км вокруг "

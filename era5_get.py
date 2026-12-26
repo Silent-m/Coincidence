@@ -9,6 +9,12 @@ Needs a free Copernicus account, its licence accepted once on the website, and t
 .cdsapirc in the user's home folder (see README, "Accounts"). The key is read only by the
 cdsapi library; it is never printed or stored here.
 
+Nothing is downloaded twice: before the order, the files in data/era5 are searched for these
+variables, days and hours over the same or a larger area. Only what is missing is ordered, in
+one or more orders, each into its own file; if nothing is missing, nothing is ordered. Damaged
+and unfinished files do not count. An early version (ERA5T) counts: to get the final data
+later, move the old file out of data/era5 and run the command again.
+
 Example (from the project folder):
   python era5_get.py --box 135 185 30 65 --start 2026-11-28 --end 2026-11-30
   python era5_get.py --vars vapour cloud --hours 0 14 15 --box 135 185 30 65 --start 2026-11-29 --end 2026-11-30
@@ -23,8 +29,12 @@ era5_<variables>_<first day>_<last day>.nc; _2, _3 ... are added if the name exi
 """
 import argparse
 import datetime as dt
+import glob
 import os
 import sys
+
+import h5py
+import numpy as np
 
 import paths
 
@@ -34,6 +44,9 @@ VARIABLES = {"pressure": ["mean_sea_level_pressure"],
              "vapour": ["total_column_water_vapour"],
              "cloud": ["total_column_cloud_liquid_water"],
              "rain": ["total_precipitation"]}
+SHORT = {"pressure": ["msl"], "wind": ["u10", "v10"], "vapour": ["tcwv"], "cloud": ["tclw"],
+         "rain": ["tp"]}                          # names in the files
+STEP = 0.25                                      # grid, degrees
 
 
 def make_request(box, start, end, names=("pressure", "wind"), hours=range(24)):
@@ -82,6 +95,99 @@ def file_name(names, start, end):
     return f"era5_{extra}{start:%Y%m%d}_{end:%Y%m%d}.nc"
 
 
+def covers(lats, lons, box):
+    """True if the grid of a file has all points of the box (W E S N)."""
+    west, east, south, north = box
+    dlon, dlat = np.diff(lons) % 360, np.abs(np.diff(lats))
+    if not (len(lats) and len(lons)) or (dlon > STEP + 1e-4).any() or (dlat > STEP + 1e-4).any():
+        return False
+    near = STEP - 1e-4                           # box edges can lie between two grid points
+    if lats.min() - south >= near or north - lats.max() >= near:
+        return False
+    span = dlon.sum()
+    left = (west - lons[0]) % 360
+    if left > 360 - near:                        # the box begins just before the first point
+        left -= 360
+    return bool(span > 360 - STEP - 1e-4 or left + east - west - span < near)
+
+
+def already_there(folder, box, names, times):
+    """{(name, time): (file, True if an early version)} for what is saved over the whole box.
+    times: seconds since 1970. All values that count are read, so damaged files do not count."""
+    have = {}
+    for file in sorted(glob.glob(os.path.join(glob.escape(folder), "*.nc"))):
+        try:
+            with h5py.File(file, "r") as f:
+                lats, lons = (f[k][()].astype(float) for k in ("latitude", "longitude"))
+                hours = [int(t) for t in f["valid_time"][()]]
+                if not covers(lats, lons, box):
+                    continue
+                try:
+                    early = [v in (b"0005", "0005") for v in f["expver"][()]]
+                except Exception:                # not written in this file
+                    early = []
+                for name in names:
+                    if not all(k in f and f[k].shape == (len(hours), len(lats), len(lons))
+                               for k in SHORT[name]):
+                        continue
+                    for i, t in enumerate(hours):
+                        if t not in times or (name, t) in have:
+                            continue
+                        try:
+                            if not all(np.isfinite(f[k][i]).all() for k in SHORT[name]):
+                                continue
+                        except Exception:        # damaged at this hour
+                            continue
+                        have[name, t] = file, len(early) == len(hours) and early[i]
+        except Exception:                        # damaged, or not an ERA5 file
+            continue
+    return have
+
+
+def seconds(day, hour):
+    return int(dt.datetime(day.year, day.month, day.day, hour, tzinfo=dt.timezone.utc).timestamp())
+
+
+def missing_orders(names, days, hours, have):
+    """What is not in `have`, as orders without any overlap: [(names, first day, last day, hours)]."""
+    orders = []
+    for day in days:
+        same = {}                                # hours to order -> variables
+        for name in names:
+            todo = tuple(h for h in hours if (name, seconds(day, h)) not in have)
+            if todo:
+                same.setdefault(todo, []).append(name)
+        for todo, group in same.items():
+            for o in orders:                     # longer by one day, if all else is the same
+                if o[0] == group and o[3] == todo and o[2] == day - dt.timedelta(days=1):
+                    o[2] = day
+                    break
+            else:
+                orders.append([group, day, day, todo])
+    return orders
+
+
+def download(client, request, names, start, end, max_mb):
+    """One order: wait, check the size, download, give the file its name."""
+    try:
+        result = client.retrieve(DATASET, request)                     # waits; no download yet
+        mb = result.content_length / 1e6
+        print(f"Real size: {mb:.1f} MB")
+        if mb > max_mb:
+            sys.exit(f"Not downloaded: larger than {max_mb:g} MB (--max-mb).")
+        out = paths.new(file_name(names, start, end), "era5")
+        part = free_name(out + ".part")
+        result.download(part)
+    except Exception as e:                      # licence not accepted, network ...
+        sys.exit(f"ERA5 download failed: {e}")
+    with open(part, "rb") as f:
+        if f.read(4) != b"\x89HDF":
+            sys.exit(f"The file is not NetCDF4; it is kept as {part}")
+    out = free_name(out)                        # only now: the name may be taken since the start
+    os.rename(part, out)
+    print(f"Written: {out}")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Download ERA5 data over an area.")
     ap.add_argument("--vars", nargs="+", choices=list(VARIABLES), default=["pressure", "wind"],
@@ -93,20 +199,36 @@ def main():
     ap.add_argument("--end", type=dt.date.fromisoformat, help="last day (default: the first day)")
     ap.add_argument("--no-wind", action="store_true", help="leave out the wind")
     ap.add_argument("--max-mb", type=float, default=25, help="stop if the file is larger (default 25)")
-    ap.add_argument("--dry-run", action="store_true", help="show the order and stop; no internet")
+    ap.add_argument("--dry-run", action="store_true", help="show what is there and what would be ordered, and stop; no internet")
     a = ap.parse_args()
     end = a.end or a.start
     names = [n for n in VARIABLES if n in a.vars and not (n == "wind" and a.no_wind)]
     if not names:
         ap.error("nothing left to download")
     try:
-        request = make_request(a.box, a.start, end, names, sorted(set(a.hours)))
+        hours = sorted(set(a.hours))
+        request = make_request(a.box, a.start, end, names, hours)
     except ValueError as e:
         sys.exit(f"Error: {e}")
     print(f"ERA5 {a.start} .. {end}, box W E S N = {a.box}")
     print(f"Variables: {', '.join(request['variable'])}")
     print(f"Hours (UTC): {', '.join(t[:2] for t in request['time'])}")
-    print(f"Estimated size: {estimate_mb(request):.1f} MB")
+    days = [a.start + dt.timedelta(days=n) for n in range((end - a.start).days + 1)]
+    have = already_there(paths.folder("era5"), a.box, names,
+                         {seconds(d, h) for d in days for h in hours})
+    orders = [(o, make_request(a.box, o[1], o[2], o[0], o[3]))
+              for o in missing_orders(names, days, hours, have)]
+    if have:
+        print("Already there, not ordered again:" if orders else "Already there, nothing to download:")
+        for file in sorted({f for f, _ in have.values()}):
+            print(f"  {file}")
+        if any(early for _, early in have.values()):
+            print("  (an early version, ERA5T; for the final data move the file away and run this again)")
+    if not orders:
+        return
+    for (group, first, last, todo), r in orders:
+        print(f"To order: {' '.join(group)}, {first} .. {last}, hours {' '.join(map(str, todo))}, "
+              f"about {estimate_mb(r):.1f} MB")
     if a.dry_run:
         return
 
@@ -115,22 +237,11 @@ def main():
     except ImportError:
         sys.exit("cdsapi is missing. Install it with: py -m pip install \"cdsapi>=0.7.7\"")
     try:
-        result = cdsapi.Client(retry_max=5).retrieve(DATASET, request)     # waits; no download yet
-        mb = result.content_length / 1e6
-        print(f"Real size: {mb:.1f} MB")
-        if mb > a.max_mb:
-            sys.exit(f"Not downloaded: larger than {a.max_mb:g} MB (--max-mb).")
-        out = paths.new(file_name(names, a.start, end), "era5")
-        part = free_name(out + ".part")
-        result.download(part)
-    except Exception as e:                      # no key file, licence not accepted, network ...
+        client = cdsapi.Client(retry_max=5)
+    except Exception as e:                      # no key file ...
         sys.exit(f"ERA5 download failed: {e}")
-    with open(part, "rb") as f:
-        if f.read(4) != b"\x89HDF":
-            sys.exit(f"The file is not NetCDF4; it is kept as {part}")
-    out = free_name(out)                        # only now: the name may be taken since the start
-    os.rename(part, out)
-    print(f"Written: {out}")
+    for (group, first, last, _), r in orders:
+        download(client, r, group, first, last, a.max_mb)
 
 
 if __name__ == "__main__":

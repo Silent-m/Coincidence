@@ -13,11 +13,15 @@ Passes: AMSR2, AMSR3 and GMI. A pass counts if the centre, at its place at the t
 pass, lies inside the outline of the pass in the catalogue (for GMI uncertain by about 25 km).
 Up to EDGE_S before the first and after the last hour of the path the centre is taken at its
 place at that hour, so a path of one single hour can have passes too.
+The passes found are kept in data/cyclone_passes, one new file per search. The same path
+gets its passes from there, without internet. No file there is ever replaced or deleted.
 """
 
 import contextlib
 import datetime as dt
+import glob
 import io
+import json
 import math
 import os
 
@@ -27,6 +31,7 @@ from matplotlib.figure import Figure
 
 import coincidence
 import pass_preview
+import paths
 from coincidence import R_EARTH
 
 HOUR = 3600
@@ -38,6 +43,7 @@ NEAR_HPA = 2        # ... if it is this much deeper than the mean 150-250 km aro
 EDGE_S = 1800       # passes this long before the first or after the last hour of the path count too
 AROUND_KM = 500     # a pass: which part of this circle around the centre does it cover?
 TURN_S = 600        # GMI near 65 N or S: the ways north and south closer in time than this are one pass
+SAVED = os.path.join(paths.HERE, "data", "cyclone_passes")     # the passes found, one file per search
 
 
 class NoPath(Exception):
@@ -248,7 +254,7 @@ def find_passes(path):
         inside = _covered(outline, (centre, [(0.0, 0.0)]))
         if not inside or not inside[0]:
             return inside and False
-        area = coincidence.Area(circle=(centre[0], max(-85, min(85, centre[1])), AROUND_KM))
+        area = _around(*centre)
         flags = _covered(outline, coincidence.make_grid(area))
         out.append({**p, "t": utc(t), "inst": inst, "outline": outline,
                     "lat": centre[1], "lon": centre[0], "hpa": float(np.interp(t, ts, hpas)),
@@ -292,6 +298,63 @@ def find_passes(path):
             if add("GMI", t[up], p, outline, full):
                 break                             # one orbit passes the centre once
     return sorted(out, key=lambda p: p["t"]), unknown
+
+
+# ─── passes kept on the disk ──────────────────────────────────────────────────
+def _around(lon, lat):
+    """The circle around the centre at the time of a pass."""
+    return coincidence.Area(circle=(lon, max(-85, min(85, lat)), AROUND_KM))
+
+
+def _path_id(path):
+    """What the passes depend on: the hours, places and pressures of the path, and the settings."""
+    return {"path": [[int(r["t"])] + [round(float(r[k]), 3) for k in ("lat", "lon", "hpa")] for r in path["rows"]],
+            "around_km": AROUND_KM, "edge_s": EDGE_S}
+
+
+def _saved_stem(path):
+    first, last = utc(path["rows"][0]["t"]), utc(path["rows"][-1]["t"])
+    return os.path.join(SAVED, f"passes_{first:%Y%m%d%H}_{last:%Y%m%d%H}")
+
+
+def save_passes(path, passes, unknown):
+    """Write the result of find_passes to a new file (_2, _3 ... if the name exists). Returns its path."""
+    times = ("t", "begin", "end")
+    data = {**_path_id(path), "searched": dt.datetime.now(dt.timezone.utc).isoformat(), "unknown": int(unknown),
+            "passes": [{k: v.isoformat() if k in times else v for k, v in p.items() if k != "area"}
+                       for p in passes]}
+    text = json.dumps(data, ensure_ascii=False)
+    os.makedirs(SAVED, exist_ok=True)
+    stem, n = _saved_stem(path), 1
+    while True:
+        out = f"{stem}_{n}.json" if n > 1 else f"{stem}.json"
+        try:
+            with open(out, "x", encoding="utf-8") as f:        # "x": never replaces a file
+                f.write(text)
+            return out
+        except FileExistsError:
+            n += 1
+
+
+def load_passes(path):
+    """The newest saved search for exactly this path: (passes, unknown, time of the search), or None.
+    Files that are damaged or belong to another path are passed over."""
+    want, best = _path_id(path), None
+    for name in glob.glob(glob.escape(_saved_stem(path)) + "*.json"):
+        try:
+            with open(name, encoding="utf-8") as f:
+                d = json.load(f)
+            if any(d[k] != v for k, v in want.items()):
+                continue
+            when = dt.datetime.fromisoformat(d["searched"])
+            if best and when <= best[2]:
+                continue
+            passes = [{**p, **{k: dt.datetime.fromisoformat(p[k]) for k in ("t", "begin", "end")},
+                       "area": _around(p["lon"], p["lat"])} for p in d["passes"]]
+            best = passes, int(d["unknown"]), when
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return best
 
 
 def base_map(ax, mid, middle, half, label=None):

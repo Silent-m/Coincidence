@@ -6,9 +6,9 @@ Run from the project folder:
 
 Only the pair search and the search for passes over a cyclone (JAXA catalogue), the GMI
 search (JAXA or NASA catalogue) and the Download tab (catalogue and SFTP) use the internet;
-the rest only reads files already in the folder. Files written: a new CSV after each pair or GMI search, a map
-or cyclone PNG on request, and the downloaded areas in data/amsr3_subsets, data/amsr2_subsets or
-data/gmi_subsets. Data and results are looked for in their subfolders (see paths.py) and at
+the rest only reads files already in the folder. Files written: a new CSV after each pair or GMI search,
+a new file in data/cyclone_passes after each search for passes over a cyclone, a map or cyclone PNG on
+request, and the downloaded areas in data/amsr3_subsets, data/amsr2_subsets or data/gmi_subsets. Data and results are looked for in their subfolders (see paths.py) and at
 the top of the project folder. A file that exists is never overwritten (_2, _3 ... are added).
 The one exception is data/download_login.json: the last G-Portal user name and key path that
 worked (never the key itself).
@@ -146,11 +146,15 @@ def _show_stop(kind, detail):
 
 def _show_result(res):
     """Summary, then one line per reason with the passes it concerns, then details."""
-    by = {"written": [], "skipped": [], "failed": []}
+    by = {"written": [], "have": [], "skipped": [], "failed": []}
     for r in res["passes"]:
         by[r["status"]].append(r)
-    (st.success if by["written"] else st.info)(L["get_result"](
-        len(by["written"]), len(by["skipped"]), len(by["failed"]), res["mb"]))
+    (st.success if by["written"] or by["have"] else st.info)(L["get_result"](
+        len(by["written"]), len(by["have"]), len(by["skipped"]), len(by["failed"]), res["mb"]))
+    there = [f"- {r['pass']['t']:%Y-%m-%d %H:%M}: {L['ghz_list'](names)} — `{name}`"
+             for r in res["passes"] for names, name in amsr3_get.have_text(r["have"])]
+    if there:
+        st.info(_md(L["get_there"] + "\n\n" + "\n".join(there)))
     for status, head, style in (("skipped", L["get_skipped"], st.info),
                                 ("failed", L["get_failed"], st.warning)):
         if not by[status]:
@@ -703,6 +707,26 @@ with tab_map:
                                key="dl_depth", on_click="ignore", help=L["dl_depth_help"])
 
 # ─── Download ─────────────────────────────────────────────────────────────────
+@st.cache_data(show_spinner=False, max_entries=20)
+def _missing(inst_key, area_text, chans, keys, state, _passes, _area):
+    """Channels still to download for each pass. state: names, sizes and times of the saved
+    files, so the files are read again only after a change."""
+    inst = amsr3_get.INSTRUMENTS[inst_key]
+    saved = amsr3_get.saved_files([inst["out"]])
+    return [[c for c in chans if c not in amsr3_get.already_there(inst, p, _area, chans, saved)]
+            for p in _passes]
+
+
+def _folder_state(folder):
+    """(name, size, time) of the files in a folder; empty if there is no folder."""
+    try:
+        with os.scandir(folder) as d:
+            return sorted((e.name, e.stat().st_size, e.stat().st_mtime_ns) for e in d
+                          if e.name.lower().endswith(".nc"))
+    except OSError:
+        return []
+
+
 with tab_get:
     st.caption(L["get_help"])
     inst_key = st.selectbox(L["get_inst"], list(amsr3_get.INSTRUMENTS), key="get_inst",
@@ -784,8 +808,14 @@ with tab_get:
             chosen = [p for p, t in zip(passes, table["tick"]) if t]
             st.caption(L["get_ticked"](len(chosen), len(passes)))
             if chosen and chans:
-                st.caption(L["get_mb"](len(chosen) * amsr3_get.estimate_mb(inst, chans, area),
-                                       amsr3_get.MAX_PASS_MB))
+                todo = _missing(inst_key, area.text(), chans, [(p["id"], p["dir"]) for p in chosen],
+                                _folder_state(out_dir), chosen, area)
+                whole = sum(not c for c in todo)
+                if whole:
+                    st.caption(L["get_have"](whole, len(chosen)))
+                if whole < len(chosen):
+                    st.caption(L["get_mb"](sum(amsr3_get.estimate_mb(inst, c, area) for c in todo if c),
+                                           amsr3_get.MAX_PASS_MB))
             ready = bool(user and keyfile and chans and chosen)
             if not ready:
                 st.caption(L["get_need"])
@@ -796,7 +826,8 @@ with tab_get:
                         with contextlib.redirect_stdout(_LiveLog(st.empty())):
                             res = amsr3_get.run(user, keyfile, area, chans, cover, chosen,
                                                 inst, out_dir)
-                        save_login(user, keyfile)    # reached only if the login worked
+                        if res["login"]:             # there was a login, and it worked
+                            save_login(user, keyfile)
                         _keep("get", "result", res)
                     except amsr3_get.GetError as e:  # nothing could be done at all
                         _keep("get", "stop", e.kind, e.detail)
@@ -963,6 +994,21 @@ def _to_download(p):
         "_get_n": st.session_state.get("_get_n", 0) + 1, "_tab_idx": _tab_labels.index(L["tab_get"])})
 
 
+def _pass_maps(passes):
+    """Small maps for the list; None if the shoreline file is missing or damaged: the list still works."""
+    try:
+        return [pass_preview.pictures(p["area"], [p])[0] for p in passes]
+    except Exception:
+        return None
+
+
+def _new_pass_list(cy, passes, unknown, mb, saved):
+    """Show this list. mb: received from the catalogue; saved: time of the search if it comes from the disk."""
+    cy["passes"] = passes, unknown, _pass_maps(passes), mb, saved
+    cy.pop("pic", None)
+    st.session_state["_cy_n"] = st.session_state.get("_cy_n", 0) + 1
+
+
 with tab_cyclone:
     st.caption(L["cy_help"])
     c1, c2, c3, c4 = st.columns(4)
@@ -1025,28 +1071,35 @@ with tab_cyclone:
         else:
             st.markdown(f"#### {L['cy_pass_title']}")
             st.caption(L["cy_pass_help"])
+            if "looked" not in cy:               # once per path: were its passes searched before?
+                cy["looked"] = True
+                kept = cyclone.load_passes(path)
+                if kept:
+                    _new_pass_list(cy, kept[0], kept[1], None, kept[2])
             if st.button(L["get_search"], key="cy_pass_btn"):
-                for k in ("passes", "fail", "pic"):
+                for k in ("fail", "unsaved"):    # the old list stays if the new search fails
                     cy.pop(k, None)
                 before = coincidence.RECEIVED
                 with st.spinner(L["get_searching"]):
                     try:
                         passes, unknown = cyclone.find_passes(path)
+                        _new_pass_list(cy, passes, unknown, (coincidence.RECEIVED - before) / 1e6, None)
                         try:
-                            maps = [pass_preview.pictures(p["area"], [p])[0] for p in passes]
-                        except Exception:        # shoreline file missing or damaged: the list still works
-                            maps = None
-                        cy["passes"] = passes, unknown, maps, (coincidence.RECEIVED - before) / 1e6
-                        st.session_state["_cy_n"] = st.session_state.get("_cy_n", 0) + 1
+                            cyclone.save_passes(path, passes, unknown)
+                        except OSError as e:     # the list is shown all the same
+                            cy["unsaved"] = "write", f"{type(e).__name__}: {e}"
                     except SystemExit as e:      # get_json stops after its tries
                         cy["fail"] = "catalogue", str(e)
                     except Exception as e:       # not foreseen: still say what happened
                         cy["fail"] = "other", f"{type(e).__name__}: {e}"
-            if "fail" in cy:
-                _show_stop(*cy["fail"])
+            for k in ("fail", "unsaved"):
+                if k in cy:
+                    _show_stop(*cy[k])
             if "passes" in cy:
-                passes, unknown, maps, mb = cy["passes"]
-                (st.markdown if passes else st.info)(L["cy_pass_found"](len(passes), mb))
+                passes, unknown, maps, mb, saved = cy["passes"]
+                (st.markdown if passes else st.info)(
+                    L["cy_pass_saved"](len(passes), f"{saved:%d.%m.%Y %H:%M}", L["get_search"]) if saved
+                    else L["cy_pass_found"](len(passes), mb))
                 if unknown:
                     st.caption(L["cy_pass_unknown"](unknown))
                 if passes:

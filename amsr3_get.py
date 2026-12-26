@@ -5,6 +5,11 @@ needed pieces of the file are read on the JAXA SFTP server. The result is a
 small .nc file (all chosen channels) and one .txt file per frequency. The whole
 file is never downloaded, and no file is ever overwritten.
 
+Nothing is downloaded twice: before connecting, the output folder (and the usual one, if
+--out-dir names another) is searched for the same pass over the same or a larger area. Channels
+found there are not downloaded again; if all are there, there is no login. Missing channels go
+into a new file. A damaged or unfinished file does not count.
+
 The connection is made by Windows' own ssh.exe, as for the working `sftp`
 command. The server key must already be in known_hosts. Only ssh reads the key file.
 
@@ -784,6 +789,125 @@ def free_stem(stem, endings):
     return out
 
 
+def read_area(text):
+    """The Area written by Area.text(), or None."""
+    num = r"(-?[\d.]+(?:e[+-]?\d+)?)"
+    b = re.fullmatch(f"box W {num} E {num} S {num} N {num}", text)
+    c = re.fullmatch(f"circle centre {num} ([EW]) {num} ([NS]), radius {num} km", text)
+    try:
+        if b:
+            return Area(box=b.groups())
+        if c:
+            return Area(circle=(float(c[1]) * (1 if c[2] == "E" else -1),
+                                float(c[3]) * (1 if c[4] == "N" else -1), c[5]))
+    except ValueError:
+        pass
+    return None
+
+
+def holds(big, small):
+    """True if the area `small` lies completely in the area `big`."""
+    W, E, S, N = small.bbox
+    if big.circle is None:
+        if small.circle is not None:             # exact edges of the circle on the sphere
+            lon, lat, r = small.circle
+            a = r / 6371.0
+            x = math.sin(a) / math.cos(math.radians(lat))
+            if x >= 1 or abs(lat) + math.degrees(a) >= 90:
+                return False                     # the circle reaches a pole
+            dlon, dlat = math.degrees(math.asin(x)), math.degrees(a)
+            W, E, S, N = lon - dlon, lon + dlon, lat - dlat, lat + dlat
+        w, e, s, n = big.bbox
+        return w <= W and E <= e and s <= S and N <= n
+    if small.circle is not None:
+        if big.circle == small.circle:
+            return True
+        lon, lat, r = small.circle
+        rest = big.circle[2] - r
+        return rest > 0 and bool(Area(circle=(*big.circle[:2], rest)).inside(lon, lat))
+    x, y = np.linspace(W, E, 200), np.linspace(S, N, 200)     # the four sides of the box
+    return bool(big.inside(x, S).all() and big.inside(x, N).all()
+                and big.inside(W, y).all() and big.inside(E, y).all())
+
+
+def saved_files(folders):
+    """The finished area files in the folders: [(path, source file, area)]. Files that
+    cannot be read are left out."""
+    out, seen = [], set()
+    for folder in folders:
+        folder = os.path.abspath(folder)
+        if os.path.normcase(folder) in seen or not os.path.isdir(folder):
+            continue
+        seen.add(os.path.normcase(folder))
+        for name in sorted(os.listdir(folder)):
+            if not name.lower().endswith(".nc"):
+                continue
+            path = os.path.join(folder, name)
+            try:
+                with h5py.File(path, "r") as f:
+                    src, text = (v.decode() if isinstance(v, bytes) else str(v)
+                                 for v in (f.attrs["source_file"], f.attrs["area"]))
+            except Exception:                    # damaged, or not a file of this program
+                continue
+            area = read_area(text)
+            if area:
+                out.append((path, src, area))
+    return out
+
+
+def good_channels(path, inst, chans):
+    """Those of the channels that the file holds complete (every value is read)."""
+    good = []
+    try:
+        with h5py.File(path, "r") as f:
+            for name in chans:
+                ch = inst["channels"][name]
+                names = [f"Tb_Ch{ch}V", f"Tb_Ch{ch}H", f"Latitude_P{ch}", f"Longitude_P{ch}"]
+                if inst["name"] == "GMI" and GMI_S1[ch][1] is None:
+                    del names[1]                 # GMI has no 23.8 GHz H
+                try:
+                    shapes = {f[n][()].shape for n in names}
+                except Exception:                # not in the file, or damaged
+                    continue
+                if len(shapes) == 1 and 0 not in shapes.pop():
+                    good.append(name)
+    except Exception:
+        pass
+    return good
+
+
+def already_there(inst, p, area, chans, saved):
+    """{channel: path} for the channels of this pass that are saved for the same or a larger
+    area. saved: from saved_files()."""
+    try:
+        src = os.path.basename(remote_path(inst, p))
+    except GetError:                             # bad name: reported when the pass is read
+        return {}
+    area = read_area(area.text()) or area        # rounded as in the files
+    found = []
+    for path, name, big in saved:
+        if name != src or not holds(big, area):
+            continue
+        if inst["name"] == "GMI":                # one file can hold two passes: A or D in the name
+            m = re.search(r"_([AD])(?:_\d+)?\.nc$", os.path.basename(path))
+            if not m or m[1] != p["dir"]:
+                continue
+        found.append((path, good_channels(path, inst, chans)))
+    have = {}
+    for path, good in sorted(found, key=lambda x: -len(x[1])):    # as few files as possible
+        for name in good:
+            have.setdefault(name, path)
+    return {c: have[c] for c in chans if c in have}
+
+
+def have_text(have):
+    """[(channels, file name)] for messages, one entry per file."""
+    files = {}
+    for name, path in have.items():
+        files.setdefault(path, []).append(name)
+    return [(", ".join(names), os.path.basename(path)) for path, names in files.items()]
+
+
 def read_pass(sftp, inst, p, area, chans, min_cover, max_mb):
     """Read one pass over SFTP. Returns ("no_pixel" | "low_cover", text) or
     ("ok", data needed by write_pass)."""
@@ -956,20 +1080,35 @@ def write_pass(r, p, area, out_dir, inst):
 
 # -------------------------------------------------------------- run
 
+def _there(inst, p, have):
+    """Record of a pass whose channels are all saved already."""
+    print(f"{p['t']:%Y-%m-%d %H:%M} {pass_name(inst, p).strip()}  already there: "
+          + ", ".join(name for _, name in have_text(have)), flush=True)
+    return {"pass": p, "status": "have", "kind": "", "detail": "", "files": [], "have": have}
+
+
 def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], out_dir=None,
         tries=3, wait=120, debug=False, host=HOST, port=22, host_key=HOST_KEY,
         max_mb=MAX_PASS_MB):
     """Download the area of every pass in `passes`.
     Returns a summary: {"files": [...], "passes": [{"pass", "status", "kind", "detail",
-    "files"}], "mb": ...}; status is "written", "skipped" (kind no_pixel / low_cover) or
-    "failed" (kind = reason code). If the connection is lost and a new login fails, the
+    "files", "have"}], "mb": ..., "login": True if the server was used}; status is "written",
+    "have" (all channels already saved: not downloaded), "skipped" (kind no_pixel / low_cover)
+    or "failed" (kind = reason code). "have" of a pass = {channel: file} already saved. If the connection is lost and a new login fails, the
     remaining passes are "failed" too. Raises GetError if nothing can be done at all
     (first login fails, key refused, unknown server key ...)."""
-    out = {"files": [], "passes": [], "mb": 0.0}
+    out = {"files": [], "passes": [], "mb": 0.0, "login": False}
     if not passes:
         print("No pass to download.")
         return out
     out_dir = out_dir or inst["out"]
+    saved = saved_files([out_dir, inst["out"]])
+    haves = [already_there(inst, p, area, chans, saved) for p in passes]
+    if all(len(h) == len(set(chans)) for h in haves):         # nothing to download: no login
+        for p, have in zip(passes, haves):
+            out["passes"].append(_there(inst, p, have))
+        print(f"Done: all {len(passes)} passes are already there. Nothing downloaded.", flush=True)
+        return out
     check_inputs(user, key)
     if host_key:
         check_host_key(host, port, host_key)
@@ -980,13 +1119,21 @@ def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], ou
     cmd = ssh_command(user, key, host, port, debug)
     t0, got = time.time(), 0
     s = connect(cmd, tries, wait, debug)
+    out["login"] = True
     lost = None                                  # GetError of a later login that failed
     try:
-        for i, p in enumerate(passes, 1):
+        for i, (p, have) in enumerate(zip(passes, haves), 1):
+            todo = [c for c in chans if c not in have]
+            if not todo:
+                out["passes"].append(_there(inst, p, have))
+                continue
             print(f"[{i}/{len(passes)}] {p['t']:%Y-%m-%d %H:%M} "
                   f"{pass_name(inst, p).strip()}  {p['id']}", flush=True)
             b0, n0, ta = s.nbytes, s.nreads, time.time()
-            rec = {"pass": p, "status": "failed", "kind": "other", "detail": "", "files": []}
+            rec = {"pass": p, "status": "failed", "kind": "other", "detail": "", "files": [],
+                   "have": have}
+            for names, name in have_text(have):
+                print(f"  {names} GHz already there: {name}")
             if lost:
                 rec.update(kind=lost.kind, detail="not tried: no connection any more")
                 out["passes"].append(rec)
@@ -1003,7 +1150,7 @@ def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], ou
                         except GetError as e:
                             lost = e
                             raise
-                    status, r = read_pass(s, inst, p, area, chans, min_cover, max_mb)
+                    status, r = read_pass(s, inst, p, area, todo, min_cover, max_mb)
                     if status == "ok":
                         rec.update(status="written", kind="", files=write_pass(r, p, area, out_dir, inst))
                         print("  written " + ", ".join(os.path.basename(x) for x in rec["files"]))
@@ -1028,8 +1175,8 @@ def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], ou
         got += s.nbytes
         s.quit()
         out["mb"] = got / 1e6
-    n = {k: sum(r["status"] == k for r in out["passes"]) for k in ("written", "skipped", "failed")}
-    print(f"Done: {n['written']} written, {n['skipped']} skipped, {n['failed']} failed "
+    n = {k: sum(r["status"] == k for r in out["passes"]) for k in ("written", "have", "skipped", "failed")}
+    print(f"Done: {n['written']} written, {n['have']} already there, {n['skipped']} skipped, {n['failed']} failed "
           f"of {len(passes)} passes; {len(out['files'])} files in {out_dir}; "
           f"read {out['mb']:.2f} MB in {time.time() - t0:.0f} s. Nothing overwritten.", flush=True)
     return out

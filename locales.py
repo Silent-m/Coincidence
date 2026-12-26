@@ -310,6 +310,9 @@ _T = {
                    "too, with the centre at its place at that hour. "
                    "Only the catalogue is asked: no data are downloaded, no account is needed. "
                    "The list is saved: for the same path it appears at once, without internet."),
+  "cy_again":     "🔍 Search the catalogue again",
+  "cy_cancel":    "✖ Cancel",
+  "cy_cancelled": "The search was cancelled. Nothing was saved.",
   "cy_pass_found": lambda n, mb: (f"Passes found: {n}. The times are estimates, good to a few minutes. "
                                   f"Received from the catalogue: {mb:.2f} MB."),
   "cy_pass_saved": lambda n, t, button: (f"Passes found: {n}. The times are estimates, good to a few minutes. "
@@ -719,6 +722,9 @@ _T = {
                    "после её конца: для них берётся положение центра в её первый или последний час. "
                    "Сами данные не загружаются, учётная запись не нужна. Список сохраняется: для той же "
                    "траектории он появляется сразу, без интернета."),
+  "cy_again":     "🔍 Искать в каталоге заново",
+  "cy_cancel":    "✖ Отмена",
+  "cy_cancelled": "Поиск отменён. Ничего не сохранено.",
   "cy_pass_found": lambda n, mb: (f"Найдено пролётов: {n}. Время указано приближённо, с точностью до "
                                   "нескольких минут. Получено из каталога: "
                                   + f"{mb:.2f}".replace(".", ",") + " МБ."),

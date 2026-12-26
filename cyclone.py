@@ -223,9 +223,14 @@ def _covered(outline, grid):
     return [any(f) for f in zip(*flags)] if flags else None
 
 
-def find_passes(path):
+class Cancelled(Exception):
+    """The search was cancelled."""
+
+
+def find_passes(path, stopped=lambda: False):
     """Passes of AMSR2, AMSR3 and GMI over the moving centre, in time order, and the number of
-    files without a usable outline. Stops (SystemExit) if JAXA's catalogue fails."""
+    files without a usable outline. Stops (SystemExit) if JAXA's catalogue fails.
+    stopped: asked before each search in the catalogue; if it says True, Cancelled is raised."""
     import gmi_search                             # slow to start: only loaded for the search
     rows = path["rows"]
     ts = np.array([r["t"] for r in rows], float)
@@ -261,12 +266,17 @@ def find_passes(path):
                     "cover": sum(flags) / len(flags), "full": full, "area": area})
         return True
 
+    def go_on():
+        if stopped():
+            raise Cancelled
+
     boxes = _boxes(rows)
     with contextlib.redirect_stdout(io.StringIO()):
         for inst, dataset in (("AMSR2", coincidence.AMSR2_ID["L1B"]),
                               ("AMSR3", coincidence.AMSR3_ID["L1B"])):
             feats = []
             for b in boxes:
+                go_on()
                 feats += coincidence.search(dataset, b.bbox, first, last, inst, coincidence.SEARCH_MARGIN)
             for p in coincidence.to_passes(feats, inst, float(lats.mean())):
                 t = meet(lambda lat: coincidence.overpass_time(p["begin"], p["end"], p["dir"], lat,
@@ -276,6 +286,7 @@ def find_passes(path):
 
         files, skipped = {}, [0]
         for b in boxes:
+            go_on()
             found, n = gmi_search.jaxa_files(b, first.date(), last.date())
             files.update({f[2]: f for f in found})
             skipped.append(n)

@@ -21,6 +21,7 @@ import json
 import math
 import os
 import re
+import threading
 import time
 
 import matplotlib.pyplot as plt
@@ -1009,6 +1010,52 @@ def _new_pass_list(cy, passes, unknown, mb, saved):
     st.session_state["_cy_n"] = st.session_state.get("_cy_n", 0) + 1
 
 
+def _cancel_passes(cy, run):
+    if "done" not in run:                # a click that comes too late changes nothing
+        cy["cancelled"] = True
+
+
+def _search_passes(cy, path):
+    """Ask the catalogue in a second thread, so that "Cancel" works at once. Any click ends this
+    run of the page; the search then stops before its next question and its result is dropped."""
+    for k in ("fail", "unsaved"):        # the old list stays if the new search fails
+        cy.pop(k, None)
+    run, stop, before = {}, threading.Event(), coincidence.RECEIVED
+
+    def work():
+        try:
+            run["found"] = cyclone.find_passes(path, stop.is_set)
+        except BaseException as e:       # also SystemExit: shown by the page, below
+            run["error"] = e
+
+    thread = threading.Thread(target=work, daemon=True)
+    with st.spinner(L["get_searching"]):
+        st.button(L["cy_cancel"], key="cy_pass_cancel", on_click=_cancel_passes, args=(cy, run))
+        tick = st.empty()
+        thread.start()
+        try:
+            while thread.is_alive():
+                thread.join(0.3)
+                tick.empty()             # here Streamlit sees a click and ends this run
+        finally:
+            stop.set()
+        run["done"] = True
+        try:
+            if "error" in run:
+                raise run["error"]
+            passes, unknown = run["found"]
+            try:
+                cyclone.save_passes(path, passes, unknown)
+            except OSError as e:         # the list is shown all the same
+                cy["unsaved"] = "write", f"{type(e).__name__}: {e}"
+            _new_pass_list(cy, passes, unknown, (coincidence.RECEIVED - before) / 1e6, None)
+        except SystemExit as e:          # get_json stops after its tries
+            cy["fail"] = "catalogue", str(e)
+        except Exception as e:           # not foreseen: still say what happened
+            cy["fail"] = "other", f"{type(e).__name__}: {e}"
+    st.rerun()                           # the button now has its place and name for the new list
+
+
 with tab_cyclone:
     st.caption(L["cy_help"])
     c1, c2, c3, c4 = st.columns(4)
@@ -1076,30 +1123,21 @@ with tab_cyclone:
                 kept = cyclone.load_passes(path)
                 if kept:
                     _new_pass_list(cy, kept[0], kept[1], None, kept[2])
-            if st.button(L["get_search"], key="cy_pass_btn"):
-                for k in ("fail", "unsaved"):    # the old list stays if the new search fails
-                    cy.pop(k, None)
-                before = coincidence.RECEIVED
-                with st.spinner(L["get_searching"]):
-                    try:
-                        passes, unknown = cyclone.find_passes(path)
-                        _new_pass_list(cy, passes, unknown, (coincidence.RECEIVED - before) / 1e6, None)
-                        try:
-                            cyclone.save_passes(path, passes, unknown)
-                        except OSError as e:     # the list is shown all the same
-                            cy["unsaved"] = "write", f"{type(e).__name__}: {e}"
-                    except SystemExit as e:      # get_json stops after its tries
-                        cy["fail"] = "catalogue", str(e)
-                    except Exception as e:       # not foreseen: still say what happened
-                        cy["fail"] = "other", f"{type(e).__name__}: {e}"
+            if "passes" not in cy and st.button(L["get_search"], key="cy_pass_btn"):
+                _search_passes(cy, path)
+            if cy.pop("cancelled", False):
+                st.info(L["cy_cancelled"])
             for k in ("fail", "unsaved"):
                 if k in cy:
                     _show_stop(*cy[k])
             if "passes" in cy:
                 passes, unknown, maps, mb, saved = cy["passes"]
                 (st.markdown if passes else st.info)(
-                    L["cy_pass_saved"](len(passes), f"{saved:%d.%m.%Y %H:%M}", L["get_search"]) if saved
+                    L["cy_pass_saved"](len(passes), f"{saved:%d.%m.%Y %H:%M}", L["cy_again"]) if saved
                     else L["cy_pass_found"](len(passes), mb))
+                # below the message: not where "Accept this path" was, so a double click cannot hit it
+                if st.button(L["cy_again"], key="cy_pass_again"):
+                    _search_passes(cy, path)
                 if unknown:
                     st.caption(L["cy_pass_unknown"](unknown))
                 if passes:

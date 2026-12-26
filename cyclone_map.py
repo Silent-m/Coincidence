@@ -7,7 +7,8 @@ Layers, each from files that are already in the folder:
   era5    ERA5 sea level pressure (data/era5), calculated for the time from the hours around it
   jma     JRA-3Q sea level pressure of JMA (data/jra3q, every 6 hours), the nearest time;
           needs the library eccodes
-  wind    ASCAT wind (data/ascat, from ascat_get.py), the pass nearest in time over the centre
+  wind    ASCAT wind (data/ascat, from ascat_get.py), the pass nearest in time over the centre;
+          saved parts of one orbit are joined
 
 Every layer keeps its own time. A layer that is too old, missing or damaged is left out, with the reason.
 Clouds are not corrected for the slanted view: at 57 N a cloud 9 km high is drawn about 20 km too
@@ -242,12 +243,14 @@ def _bad_bits(flag):
     return sum(bits[k] for k in BAD)
 
 
-def wind(names, centre, t, path):
-    """The ASCAT pass nearest in time that has wind near the centre (at its place at that time).
-    KNMI gives the direction the wind blows TO."""
+def _orbits(names, broken):
+    """For each orbit: scan line numbers, then lon, lat, speed, direction, time of all its saved lines.
+    One orbit can be saved in several parts (..._lines<first>-<last>.nc): they are joined, every line once.
+    Files that cannot be read are added to `broken`."""
     import h5py
-    best, broken = None, []
+    orbits = {}
     for name in names:
+        part = re.search(r"_lines(\d+)-\d+(?:_\d+)?\.nc$", name)
         try:
             with h5py.File(name, "r") as f:
                 lon, lat, speed, to, sec = (_values(f[k]) for k in ("lon", "lat", "wind_speed", "wind_dir", "time"))
@@ -256,12 +259,25 @@ def wind(names, centre, t, path):
         except BROKEN as e:
             broken.append(f"{os.path.basename(name)}: {type(e).__name__}: {e}")
             continue
+        line = np.arange(len(lat)) + (int(part[1]) if part else 0)
+        orbits.setdefault(name[:part.start()] if part else name[:-3], []).append((line, lon, lat, speed, to, sec))
+    for parts in orbits.values():
+        joined = [np.concatenate(a) for a in zip(*parts)]
+        keep = np.unique(joined[0], return_index=True)[1]
+        yield [a[keep] for a in joined]
+
+
+def wind(names, centre, t, path):
+    """The ASCAT pass nearest in time that has wind near the centre (at its place at that time).
+    KNMI gives the direction the wind blows TO."""
+    best, broken = None, []
+    for line, lon, lat, speed, to, sec in _orbits(names, broken):
         sec += 631152000                                           # seconds since 1990 -> since 1970
         speed[np.isnan(to)] = np.nan
         x, y = pass_preview.flat(lon, lat, centre)
         inside = np.isfinite(speed) & (abs(x) < HALF_KM) & (abs(y) < HALF_KM)
         rows = np.flatnonzero(inside.any(axis=1))
-        for part in np.split(rows, np.flatnonzero(np.diff(rows) > 50) + 1):   # an orbit can cross twice
+        for part in np.split(rows, np.flatnonzero(np.diff(line[rows]) > 50) + 1):   # an orbit can cross twice
             if not part.size:
                 continue
             r = slice(part[0], part[-1] + 1)

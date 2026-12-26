@@ -8,6 +8,8 @@ What changed for users, newest first.
 - Cyclone tab: the list of satellite passes is saved in `data/cyclone_passes`. For the same path it appears at once, without internet; JAXA's catalogue is asked again only on request, and the older lists are kept. If a new search fails, the list already shown stays.
 - Download tab and `amsr3_get.py`: nothing is downloaded twice. If a pass is already saved for the same or a larger area, only its missing channels are downloaded, into a new file; if nothing is missing, there is no login. The traffic estimate counts only what is missing.
 - `era5_get.py`: nothing is downloaded twice. The files in `data/era5` are checked first, and only the missing variables, days and hours are ordered; `--dry-run` shows what is there and what is missing.
+- `ascat_get.py`: nothing is downloaded twice. The positions of an orbit are saved once in `data/ascat`; after that only the missing scan lines of a pass are downloaded, and there is no login if nothing is missing. `--dry-run` shows what is there and what is missing.
+- Cyclone tab: ASCAT wind of one pass that is saved in several parts is joined in the picture.
 
 ## 0.3.0 - 2026-12-26
 

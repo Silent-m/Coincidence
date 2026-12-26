@@ -6,6 +6,10 @@ Source: NASA PO.DAAC, "ASCAT Level 2 Ocean Surface Wind Vectors Optimized for Co
 are downloaded: usually a few hundred kB. If that does not work for a pass, nothing more is
 downloaded for it; --whole takes the whole file instead.
 
+Nothing is downloaded twice. The positions of every 10th scan line of an orbit are saved once;
+with them the program knows, without a login, which lines an area needs, and downloads only those
+that are not in data/ascat yet.
+
 Needs a free NASA Earthdata account. The user name and password are asked at run time and
 never stored.
 
@@ -14,13 +18,16 @@ Example (from the project folder; times are UTC, any minute of the pass over the
 
 --box W E S N in degrees; across the 180 meridian write E above 180 (190 = 170 W).
 Output: data/ascat/<original name>_lines<first>-<last>.nc (or the original name with
---whole). A file that is already there is never replaced.
+--whole), and positions_<original name>_lines<number>_step<step>.nc with the positions.
+A file that is already there is never replaced.
 Credit to show with the data: copyright (year) EUMETSAT.
 """
 import argparse
 import datetime as dt
+import glob
 import io
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 
@@ -114,6 +121,117 @@ def lines_in_box(lat, lon, box, step, n_lines):
             for g in np.split(hit, np.flatnonzero(np.diff(hit) > 2) + 1)]
 
 
+def runs(numbers):
+    """[(first, last)] of the unbroken runs in a sorted list of numbers."""
+    n = np.asarray(numbers, dtype=int)
+    return [(int(r[0]), int(r[-1])) for r in np.split(n, np.flatnonzero(np.diff(n) > 1) + 1) if r.size]
+
+
+def text(lines):
+    return ", ".join(f"{first}-{last}" for first, last in lines)
+
+
+def saved_files(start, end):
+    """[(path, numbers in the name)] of the files in data/ascat named start + end (a pattern);
+    _2, _3 ... may follow."""
+    pattern = re.compile(re.escape(start) + end + r"(?:_\d+)?\.nc")
+    found = [(p, pattern.fullmatch(os.path.basename(p)))
+             for p in sorted(glob.glob(os.path.join(glob.escape(paths.folder("ascat")), "*.nc")))]
+    return [(p, [int(n) for n in m.groups()]) for p, m in found if m]
+
+
+def complete(source, names, shape):
+    """True if the file (path or bytes) can be read and holds these variables in this shape.
+    The last lines are read too: a file that was cut off fails there."""
+    try:
+        with h5py.File(io.BytesIO(source) if isinstance(source, bytes) else source, "r") as f:
+            return all(n in f and f[n].shape == shape and f[n][-1:].size for n in names)
+    except (OSError, KeyError, ValueError, AttributeError):
+        return False
+
+
+def saved_whole(name):
+    """Path of the whole orbit file, or None."""
+    for p, _ in saved_files(name, ""):
+        try:
+            with open(p, "rb") as f:
+                if f.read(3) == b"CDF":         # the older netCDF format: cannot be checked here
+                    return p
+            with h5py.File(p, "r") as f:
+                if complete(p, VARIABLES, f["lat"].shape):
+                    return p
+        except (OSError, KeyError, ValueError):
+            pass
+        print(f"  {os.path.basename(p)}  cannot be read completely, not counted")
+    return None
+
+
+def saved_positions(name):
+    """(lat, lon, scan lines of the orbit, cells, step) from the saved positions, or None."""
+    for p, (n_lines, step) in saved_files(f"positions_{name}", r"_lines(\d+)_step(\d+)"):
+        try:
+            with h5py.File(p, "r") as f:
+                lat, lon = degrees(f, "lat"), degrees(f, "lon")
+        except (OSError, KeyError, ValueError):
+            continue
+        if lat.ndim == 2 and lat.shape == lon.shape and len(lat) == len(range(0, n_lines, step)):
+            return lat, lon, n_lines, lat.shape[1], step
+    return None
+
+
+def saved_lines(name, cells):
+    """The scan lines of this orbit that are saved in readable parts."""
+    lines = set()
+    for p, (first, last) in saved_files(name, r"_lines(\d+)-(\d+)"):
+        if complete(p, VARIABLES, (last - first + 1, cells)):
+            lines.update(range(first, last + 1))
+        else:
+            print(f"  {os.path.basename(p)}  cannot be read completely, not counted")
+    return lines
+
+
+def compare(name, box, positions):
+    """(lines the box needs, lines of them not saved yet), both as [(first, last)]."""
+    lat, lon, n_lines, cells, step = positions
+    needed = lines_in_box(lat, lon, box, step, n_lines)
+    if not needed:
+        raise Failed("this orbit does not cross the area")
+    have = saved_lines(name, cells)
+    return needed, runs(sorted({n for a, b in needed for n in range(a, b + 1)} - have))
+
+
+def new_path(stem):
+    """A free path in data/ascat: stem.nc, or stem_2.nc ... if a damaged file has the name."""
+    out, n = paths.new(stem + ".nc", "ascat"), 1
+    while os.path.exists(out):
+        n += 1
+        out = paths.new(f"{stem}_{n}.nc", "ascat")
+    return out
+
+
+def nothing_to_do(name, box, whole):
+    """True if everything asked for is saved. Says what is there and what is missing.
+    Only reads the disk: no login, no internet."""
+    if saved_whole(name):
+        print(f"  {name}.nc  whole orbit already there, nothing to download")
+        return True
+    positions = saved_positions(name)
+    if positions is None:
+        print("  positions of this orbit not saved yet: the lines needed are not known before the download")
+        return False
+    try:
+        needed, missing = compare(name, box, positions)
+    except Failed:
+        if whole:                               # the whole file was asked for: let it come
+            return False
+        raise
+    if not missing:
+        print(f"  scan lines {text(needed)}  already there, nothing to download")
+        return True
+    print(f"  scan lines needed: {text(needed)}; not saved yet: {text(missing)}")
+    return False
+
+
 def save(data, out):
     """Write a new file; an existing one is never replaced."""
     with open(out, "xb") as f:
@@ -122,43 +240,41 @@ def save(data, out):
 
 
 def get_cut(session, granule, name, box, max_mb):
-    """Download the scan lines over the box. Returns the MB downloaded."""
+    """Download the scan lines over the box that are not saved yet. Returns the MB downloaded."""
     base = f"{OPENDAP}/{granule['meta']['collection-concept-id']}/granules/{granule['umm']['GranuleUR']}"
-    dmr = fetch(session, base + ".dmr.xml", max_mb)
-    n_lines, cells = file_shape(dmr)
-    coarse = cut(session, base, ("lat", "lon"), (0, STEP, n_lines - 1), cells, max_mb)
-    used = (len(dmr) + len(coarse)) / 1e6
-    with h5py.File(io.BytesIO(coarse), "r") as f:
-        groups = lines_in_box(degrees(f, "lat"), degrees(f, "lon"), box, STEP, n_lines)
-    if not groups:
-        raise Failed("this orbit does not cross the area")
-    for first, last in groups:
-        out = paths.new(f"{name}_lines{first}-{last}.nc", "ascat")
-        if os.path.exists(out):
-            print(f"  {os.path.basename(out)}  already there, not downloaded again")
-            continue
+    used, positions = 0, saved_positions(name)
+    if positions is None:
+        dmr = fetch(session, base + ".dmr.xml", max_mb)
+        n_lines, cells = file_shape(dmr)
+        coarse = cut(session, base, ("lat", "lon"), (0, STEP, n_lines - 1), cells, max_mb)
+        used = (len(dmr) + len(coarse)) / 1e6
+        if not complete(coarse, ("lat", "lon"), (len(range(0, n_lines, STEP)), cells)):
+            raise Failed("the positions sent by the server are not complete")
+        save(coarse, new_path(f"positions_{name}_lines{n_lines}_step{STEP}"))
+        with h5py.File(io.BytesIO(coarse), "r") as f:
+            positions = degrees(f, "lat"), degrees(f, "lon"), n_lines, cells, STEP
+    cells = positions[3]
+    needed, missing = compare(name, box, positions)
+    if not missing:
+        print(f"  scan lines {text(needed)}  already there, not downloaded again")
+    for first, last in missing:
         data = cut(session, base, VARIABLES, (first, 1, last), cells, max_mb - used)
         used += len(data) / 1e6
-        with h5py.File(io.BytesIO(data), "r") as f:
-            if any(v not in f or f[v].shape != (last - first + 1, cells) for v in VARIABLES):
-                raise Failed("the part sent by the server is not complete")
-        save(data, out)
+        if not complete(data, VARIABLES, (last - first + 1, cells)):
+            raise Failed("the part sent by the server is not complete")
+        save(data, new_path(f"{name}_lines{first}-{last}"))
     return used
 
 
 def get_whole(session, granule, name, max_mb):
     """Download the whole orbit file. Returns the MB downloaded."""
-    out = paths.new(name + ".nc", "ascat")
-    if os.path.exists(out):
-        print(f"  {name}.nc  already there, not downloaded again")
-        return 0
     links = [u for u in granule.data_links(access="external") if u.startswith(ARCHIVE) and u.endswith(".nc")]
     if not links:
         raise Failed("no download address found")
     data = fetch(session, links[0], max_mb)
     if not is_netcdf(data):
         raise Failed("the server did not send a netCDF file")
-    save(data, out)
+    save(data, new_path(name))
     return len(data) / 1e6
 
 
@@ -168,15 +284,17 @@ def main():
     ap.add_argument("--time", nargs="+", type=utc_time, required=True, metavar='"YYYY-MM-DD HH:MM"',
                     help="time of the pass over the area, UTC; one or more")
     ap.add_argument("--box", nargs=4, type=float, required=True, metavar=("W", "E", "S", "N"))
-    ap.add_argument("--whole", action="store_true", help="download whole orbit files (about 3.5 MB each)")
+    ap.add_argument("--whole", action="store_true",
+                    help="download whole orbit files (about 3.5 MB each), if the area is not already covered")
     ap.add_argument("--max-mb", type=float, default=5, help="stop if a pass needs more than this (default 5)")
-    ap.add_argument("--dry-run", action="store_true", help="show the files found and stop; no login")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="show the files found, what is saved and what is missing, and stop; no login")
     a = ap.parse_args()
     W, E, S, N = a.box
     if not (W < E <= W + 360 and -90 <= S < N <= 90):
         ap.error("--box: W E S N, with W < E and S < N")
 
-    todo, failed = {}, 0
+    todo, seen, failed = {}, set(), 0
     try:
         for time in sorted(set(a.time)):
             granule = find_granule(a.sat, time)
@@ -188,7 +306,15 @@ def main():
             size = granule.size                 # a number, or a function in older earthaccess
             size = size() if callable(size) else size
             print(f"{time:%Y-%m-%d %H:%M}  {name}  (whole file {size:.1f} MB)")
-            todo[name] = granule                # two times in one orbit: one download
+            if name in seen:                    # two times in one orbit: one download
+                continue
+            seen.add(name)
+            try:
+                if not nothing_to_do(name, a.box, a.whole):
+                    todo[name] = granule
+            except Failed as e:
+                failed += 1
+                print(f"  NOT DOWNLOADED: {e}")
         if todo and not a.dry_run:
             session = earthaccess.login(persist=False).get_session()
             total = 0

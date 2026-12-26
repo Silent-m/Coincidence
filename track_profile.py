@@ -54,9 +54,9 @@ TEXT = {
         "north": "Latitude, °N  (south → north)",
     },
     "ru": {
-        "title": "Радиояркостная температура вдоль трека ICESat-2",
+        "title": "Радиояркостная температура вдоль трассы ICESat-2",
         "water": "Вода в день съёмки (ICESat-2 ATL13)",
-        "nearest": "Каждая точка = ближайший пиксель радиометра; у берега пиксели смешивают воду и сушу",
+        "nearest": "Каждая точка — ближайший пиксель радиометра; у берега в пиксель попадают и вода, и суша",
         "north": "Широта, ° с. ш.  (юг → север)",
     },
 }
@@ -236,12 +236,10 @@ def main():
     v2, when2, d2 = amsr2_values(a.h5, box, line_lat, line_lon, chans)
     v3, when3, d3 = amsr3_values(a.nc, box, line_lat, line_lon, chans)
 
-    shore = a3.read_shore(a.shore) if os.path.exists(a.shore) else None
-    if shore is None:
-        print(f"Shoreline file {a.shore} not found - profile drawn without it")
-    cross = shore_crossings(shore, line_lat, line_lon) if shore is not None else []
+    shore = a3.shoreline(a.shore, box, T)
+    cross = shore_crossings(shore[:2], line_lat, line_lon) if shore is not None else []
     runs = water_runs(t_lat, S, N)
-    print("GSHHS shore crossings at " + (", ".join(f"{x:.3f}" for x in cross) or "none") + " N")
+    print("Shore crossings at " + (", ".join(f"{x:.3f}" for x in cross) or "none") + " N")
     print("ATL13 water: " + ", ".join(f"{s:.2f}-{e:.2f}" for s, e in runs) + " N")
 
     fig, axes = plt.subplots(len(chans), 2, figsize=(13, 4.25 * len(chans)), sharex=True,
@@ -256,7 +254,7 @@ def main():
                 ax.axvspan(s, e, color="#a5d8ff", alpha=0.45, lw=0,
                            label=T["water"] if (s, e) == runs[0] else None)
             for k, x in enumerate(cross):
-                ax.axvline(x, color="black", ls="--", lw=1, label=T["shore"] if k == 0 else None)
+                ax.axvline(x, color="black", ls="--", lw=1, label=shore[2] if k == 0 else None)
             ax.plot(line_lat, v2[f2, p], color=COLORS["AMSR2"], lw=1.6,
                     label=f"AMSR2, {t2}")
             ax.plot(line_lat, v3[f2, p], color=COLORS["AMSR3"], lw=1.6,
@@ -280,7 +278,7 @@ def main():
     fig.legend(handles, labels, loc="lower center", ncol=4, frameon=False, bbox_to_anchor=(0.5, -0.06))
     m = re.search(r"(\d{8})_(\d{4})", os.path.basename(a.track))
     day = f"{m.group(1)[:4]}-{m.group(1)[4:6]}-{m.group(1)[6:]}" if m else ""
-    fig.suptitle(f"{T['title']} {track_label_short(a.track)} - {T['area']}\n{T['nearest']}")
+    fig.suptitle(f"{T['title']} {track_label_short(a.track)} - {a3.area_name(box, a.lang)}\n{T['nearest']}")
 
     tag = "" if a.set == "23-36" else "_" + "-".join(f"{float(f3):g}" for _, _, f3 in chans)
     stem = free_stem(paths.new(a.out or (f"profile_{m.group(1)}_{m.group(2)}{tag}" if m else f"profile{tag}"),

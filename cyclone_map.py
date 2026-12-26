@@ -1,0 +1,467 @@
+"""Pictures of the Cyclone tab, for the time of one pass. No internet.
+
+Main picture: clouds, pressure lines, wind and centres.
+
+Layers, each from files that are already in the folder:
+  clouds  Himawari-9 band 13 (data/himawari, from himawari_get.py), the nearest image
+  era5    ERA5 sea level pressure (data/era5), calculated for the time from the hours around it
+  jma     JRA-3Q sea level pressure of JMA (data/jra3q, every 6 hours), the nearest time;
+          needs the library eccodes
+  wind    ASCAT wind (data/ascat, from ascat_get.py), the pass nearest in time over the centre
+
+Every layer keeps its own time. A layer that is too old, missing or damaged is left out, with the reason.
+Clouds are not corrected for the slanted view: at 57 N a cloud 9 km high is drawn about 20 km too
+far from the satellite.
+
+Four small maps, same area and centres, from ERA5 (data/era5, a model, not a measurement):
+  vapour, cloud   total water vapour and cloud liquid water at the full hour nearest to the pass
+  rain            rain and snow of the hour with the pass
+  rain24          rain and snow of the 24 hours up to the last full hour before the pass
+"""
+
+import bz2
+import datetime as dt
+import math
+import os
+import re
+import struct
+
+import matplotlib
+import numpy as np
+from matplotlib import patheffects
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.colors import BoundaryNorm
+from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
+
+import cyclone
+import pass_preview
+from coincidence import R_EARTH
+
+LAYERS = ("clouds", "era5", "jma", "wind", "centres")
+HALF_KM = 1200                 # the map reaches this far from the centre
+STEP_KM = 2                    # pixel of the cloud picture
+MAX_AGE = {"clouds": 30 * 60, "jma": 3 * 3600, "wind": 6 * 3600}   # seconds from the picture time
+LEVELS = np.arange(880, 1081, 4)
+COLOUR = {"era5": "black", "jma": "#E65100", "wind": "#6A1B9A", "shore": "#C2185B", "centre": "#FFD600"}
+# small maps: name in the ERA5 files, unit (see cyclone.Pressure), colours, limits of the colour steps
+SMALL = {"vapour": ("tcwv", 1, "YlGnBu", (0, 2, 4, 6, 8, 10, 15, 20, 25, 30, 40, 50)),
+         "cloud": ("tclw", 1, "BuPu", (0.05, 0.1, 0.2, 0.3, 0.4, 0.6, 0.8, 1)),
+         "rain": ("tp", 0.001, "GnBu", (0.1, 0.25, 0.5, 1, 2, 4, 8, 15)),
+         "rain24": ("tp", 0.001, "GnBu", (1, 2, 5, 10, 20, 30, 50, 75, 100))}
+BROKEN = (OSError, EOFError, KeyError, ValueError, IndexError, TypeError, struct.error)
+# Himawari full image, 2 km: satellite longitude, scale and offset of columns and lines, km
+GRID = {"sub": 140.7, "cf": 20466275, "lf": 20466275, "co": 2750.5, "lo": 2750.5,
+        "dist": 42164.0, "req": 6378.137, "rpol": 6356.7523}
+STRIP = 550                    # lines of one strip
+LINES_PER_S = STRIP / 60       # the image is made from north to south, about one strip a minute
+# ASCAT quality marks that make a wind unusable, with their usual bits
+BAD = {"knmi_quality_control_fails": 131072, "variational_quality_control_fails": 65536,
+       "wind_inversion_not_successful": 8192}
+
+
+class Missing(Exception):
+    """This layer cannot be drawn. kind: "none" (no file near this time), "part" (only some
+    strips), "unseen" (outside the image), "library" or "bad" (damaged file, text in detail)."""
+
+    def __init__(self, kind, detail=None):
+        super().__init__(kind)
+        self.kind, self.detail = kind, detail
+
+
+def unflat(x, y, centre):
+    """Longitude and latitude of points on the flat map (the reverse of pass_preview.flat)."""
+    r, p0 = np.maximum(np.hypot(x, y), 1e-9), math.radians(centre[1])
+    c = r / R_EARTH
+    lat = np.arcsin(np.clip(np.cos(c) * math.sin(p0) + y * np.sin(c) * math.cos(p0) / r, -1, 1))
+    lon = np.arctan2(x * np.sin(c), r * math.cos(p0) * np.cos(c) - y * math.sin(p0) * np.sin(c))
+    return centre[0] + np.degrees(lon), np.degrees(lat)
+
+
+# ─── clouds ───────────────────────────────────────────────────────────────────
+def line_column(lon, lat, g):
+    """Line and column (from 0) in the full image; NaN where the satellite does not see the place."""
+    q = (g["rpol"] / g["req"]) ** 2
+    c, d = np.arctan(q * np.tan(np.radians(lat))), np.radians(lon - g["sub"])
+    rl = g["rpol"] / np.sqrt(1 - (1 - q) * np.cos(c) ** 2)
+    out, r2, r3 = rl * np.cos(c) * np.cos(d), -rl * np.cos(c) * np.sin(d), rl * np.sin(c)
+    r1 = g["dist"] - out
+    seen = r1 * out - r2 ** 2 - r3 ** 2 / q > 0
+    col = g["co"] + np.degrees(np.arctan(-r2 / r1)) * g["cf"] / 65536 - 1
+    line = g["lo"] + np.degrees(np.arcsin(-r3 / np.sqrt(r1 ** 2 + r2 ** 2 + r3 ** 2))) * g["lf"] / 65536 - 1
+    return np.where(seen, line, np.nan), np.where(seen, col, np.nan)
+
+
+def read_strip(path):
+    """One strip of Himawari Standard Data: temperature (K) and the geometry of the image."""
+    with bz2.open(path) as f:
+        b = f.read()
+    at, p = {}, 0
+    for _ in range(struct.unpack_from("<H", b, 3)[0]):              # header blocks
+        n = b[p]
+        at[n] = p
+        p += struct.unpack_from("<I" if n == 10 else "<H", b, p + 1)[0]
+    _, nc, nl = struct.unpack_from("<HHH", b, at[2] + 3)
+    g = dict(zip(("sub", "cf", "lf", "co", "lo", "dist", "req", "rpol"),
+                 struct.unpack_from("<dIIffddd", b, at[3] + 3)))
+    _, wave, _, err, out, gain, off = struct.unpack_from("<HdHHHdd", b, at[5] + 3)
+    c0, c1, c2, _, _, _, light, h, k = struct.unpack_from("<9d", b, at[5] + 3 + struct.calcsize("<HdHHHdd"))
+    n = np.frombuffer(b, "<u2", nc * nl, p).reshape(nl, nc)
+    w = wave * 1e-6
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rad = (gain * n.astype(float) + off) * 1e6
+        rad[(n == err) | (n == out) | (rad <= 0)] = np.nan
+        t = h * light / (k * w * np.log(2 * h * light ** 2 / (w ** 5 * rad) + 1))
+    return (c0 + c1 * t + c2 * t ** 2).astype(np.float32), g
+
+
+def image_time(lon, lat, start):
+    """Time (s) at which the image that starts at `start` was made at this place; None: not seen."""
+    line = float(line_column(lon, lat, GRID)[0])
+    return None if math.isnan(line) else start + line / LINES_PER_S
+
+
+def nearest_image(lon, lat, t):
+    """Start (s) of the image made nearest to the time t here. No image at 02:40 and 14:40 UTC."""
+    first = image_time(lon, lat, 0)
+    starts = [s for s in (round((t - first) / 600) * 600 + 600 * k for k in (-1, 0, 1))
+              if cyclone.utc(s).strftime("%H%M") not in ("0240", "1440")]
+    return min(starts, key=lambda s: abs(s + first - t))
+
+
+def clouds(names, centre, t):
+    """The nearest image on the map. Returns the layer and the strips that are missing."""
+    a = np.arange(-HALF_KM, HALF_KM, STEP_KM) + STEP_KM / 2
+    lon, lat = unflat(*np.meshgrid(a, a), centre)
+    if image_time(*centre, 0) is None:
+        raise Missing("unseen")
+    line = line_column(lon, lat, GRID)[0]
+    need = sorted({int(s) + 1 for s in np.unique(line[np.isfinite(line)] // STRIP)})
+    images = {}
+    for name in names:
+        m = re.search(r"HS_H09_(\d{8}_\d{4})_B13_FLDK_R20_S(\d\d)10\.DAT\.bz2$", name)
+        if m:
+            start = dt.datetime.strptime(m[1], "%Y%m%d_%H%M").replace(tzinfo=dt.timezone.utc).timestamp()
+            images.setdefault(start, {})[int(m[2])] = name
+    here = int(image_time(*centre, 0) * LINES_PER_S // STRIP) + 1    # the strip with the centre
+    near = [s for s in images if here in images[s] and abs(image_time(*centre, s) - t) <= MAX_AGE["clouds"]]
+    if not near:
+        raise Missing("none", (nearest_image(*centre, t), need))
+    start = min(near, key=lambda s: abs(image_time(*centre, s) - t))
+    out = np.full(lon.shape, np.nan, np.float32)
+    for strip in need:
+        if strip in images[start]:
+            data, g = read_strip(images[start][strip])
+            i, j = line_column(lon, lat, g)
+            i -= (strip - 1) * data.shape[0]
+            ok = (i > -0.5) & (i < data.shape[0] - 0.5) & (j > -0.5) & (j < data.shape[1] - 0.5)
+            out[ok] = data[np.rint(i[ok]).astype(int), np.rint(j[ok]).astype(int)]
+    lost = [s for s in need if s not in images[start]]
+    return {"t": image_time(*centre, start), "k": out}, (start, lost) if lost else None
+
+
+# ─── pressure ─────────────────────────────────────────────────────────────────
+def on_map(lats, lons, p, centre):
+    """Grid points on the flat map; pressure far outside the map is left out."""
+    x, y = pass_preview.flat(*np.meshgrid(lons, lats), centre)
+    return {"x": x, "y": y, "p": np.where(np.hypot(x, y) < 3 * HALF_KM, p, np.nan)}
+
+
+def era5(names, centre, t):
+    """ERA5 pressure at the time t, calculated from the hour before and the hour after."""
+    h = int(t // cyclone.HOUR) * cyclone.HOUR
+    w = (t - h) / cyclone.HOUR
+    with cyclone.Pressure(names) as data:
+        a = data.field(h, centre[1], centre[0])
+        b = data.field(h + cyclone.HOUR, centre[1], centre[0])
+    if a and b and np.array_equal(a[0], b[0]) and np.array_equal(a[1], b[1]):
+        return {"t": t, **on_map(a[0], a[1], (1 - w) * a[2] + w * b[2], centre)}
+    one = b if a is None or (b and w > 0.5) else a
+    if one is None:
+        raise Missing("none")
+    return {"t": h + cyclone.HOUR * (one is b), **on_map(*one, centre)}
+
+
+def jma(names, centre, t):
+    """JRA-3Q pressure at the 6-hourly time nearest to t; the fine grid (anl_surf) comes first."""
+    found = []
+    for name in names:
+        m = re.fullmatch(r"anl_surf(125)?\.(\d{10})", os.path.basename(name))
+        if m:
+            when = dt.datetime.strptime(m[2], "%Y%m%d%H").replace(tzinfo=dt.timezone.utc).timestamp()
+            found.append((abs(when - t), m[1] is not None, when, name))
+    if not found or min(found)[0] > MAX_AGE["jma"]:
+        raise Missing("none", round(t / 21600) * 21600)
+    _, _, when, name = min(found)
+    try:
+        import eccodes
+    except Exception as e:                       # not installed, or its own library is not found
+        raise Missing("library", str(e))
+    try:
+        with open(name, "rb") as f:
+            while (msg := eccodes.codes_grib_new_from_file(f)) is not None:
+                try:
+                    if [eccodes.codes_get(msg, k, int) for k in (
+                            "discipline", "parameterCategory", "parameterNumber",
+                            "typeOfFirstFixedSurface")] == [0, 3, 1, 101]:
+                        lat, lon, p = (eccodes.codes_get_array(msg, k) for k in ("latitudes", "longitudes", "values"))
+                        break
+                finally:
+                    eccodes.codes_release(msg)
+            else:
+                raise Missing("bad", f"{os.path.basename(name)}: no sea level pressure in the file")
+    except eccodes.CodesInternalError as e:
+        raise Missing("bad", f"{os.path.basename(name)}: {e}")
+    lats = np.unique(lat)
+    lats = lats[abs(lats - centre[1]) < 3 * HALF_KM / 111]
+    step = np.diff(np.unique(lat)).max()
+    lons = centre[0] + np.arange(-180, 180, step)
+    # the fine grid has fewer points in the rows near the poles: every row is put on the same longitudes
+    rows = [lat == la for la in lats]
+    field = np.array([np.interp(lons, lon[r], p[r], period=360) for r in rows]) / 100
+    return {"t": when, **on_map(lats, lons, field, centre)}
+
+
+# ─── wind ─────────────────────────────────────────────────────────────────────
+def _values(d):
+    """An ASCAT variable in its units, NaN where missing."""
+    v = d[...].astype(float)
+    if "_FillValue" in d.attrs:
+        v[v == float(np.ravel(d.attrs["_FillValue"])[0])] = np.nan
+    scale, offset = (float(np.ravel(d.attrs.get(k, x))[0]) for k, x in (("scale_factor", 1), ("add_offset", 0)))
+    return v * scale + offset
+
+
+def _bad_bits(flag):
+    """The bits of BAD, from the list in the file itself if it has one."""
+    bits = dict(BAD)
+    if "flag_meanings" in flag.attrs and "flag_masks" in flag.attrs:
+        text = np.ravel(flag.attrs["flag_meanings"])[0]
+        text = text.decode() if isinstance(text, bytes) else str(text)
+        bits.update(zip(text.split(), (int(m) for m in np.ravel(flag.attrs["flag_masks"]))))
+    return sum(bits[k] for k in BAD)
+
+
+def wind(names, centre, t, path):
+    """The ASCAT pass nearest in time that has wind near the centre (at its place at that time).
+    KNMI gives the direction the wind blows TO."""
+    import h5py
+    best, broken = None, []
+    for name in names:
+        try:
+            with h5py.File(name, "r") as f:
+                lon, lat, speed, to, sec = (_values(f[k]) for k in ("lon", "lat", "wind_speed", "wind_dir", "time"))
+                q = f["wvc_quality_flag"]
+                speed[(q[...].astype(np.int64) & _bad_bits(q)) != 0] = np.nan
+        except BROKEN as e:
+            broken.append(f"{os.path.basename(name)}: {type(e).__name__}: {e}")
+            continue
+        sec += 631152000                                           # seconds since 1990 -> since 1970
+        speed[np.isnan(to)] = np.nan
+        x, y = pass_preview.flat(lon, lat, centre)
+        inside = np.isfinite(speed) & (abs(x) < HALF_KM) & (abs(y) < HALF_KM)
+        rows = np.flatnonzero(inside.any(axis=1))
+        for part in np.split(rows, np.flatnonzero(np.diff(rows) > 50) + 1):   # an orbit can cross twice
+            if not part.size:
+                continue
+            r = slice(part[0], part[-1] + 1)
+            when = float(np.nanmedian(sec[r][inside[r]]))
+            place = cyclone.at(path, when)
+            close = inside[r] & (cyclone.distance(place["lat"], place["lon"], lat[r], lon[r]) < cyclone.AROUND_KM)
+            if close.sum() < 20 or abs(when - t) > MAX_AGE["wind"] or (best and abs(when - t) >= abs(best["t"] - t)):
+                continue
+            u, v = speed[r] * np.sin(np.radians(to[r])), speed[r] * np.cos(np.radians(to[r]))
+            # the same direction on the flat map: a short step along the wind
+            x1, y1 = pass_preview.flat(lon[r] + 0.01 * u / np.cos(np.radians(lat[r])), lat[r] + 0.01 * v, centre)
+            dx, dy = x1 - x[r], y1 - y[r]
+            k = speed[r] / np.maximum(np.hypot(dx, dy), 1e-9)
+            best = {"t": when, "south": centre[1] < 0, "centre": (place["lon"], place["lat"]),
+                    **{n: a[4::8, 4::8][inside[r][4::8, 4::8]]     # one barb about every 100 km
+                       for n, a in (("x", x[r]), ("y", y[r]), ("u", dx * k), ("v", dy * k))}}
+    if best is None:
+        raise Missing("bad" if broken else "none", "\n".join(broken) or None)
+    return best
+
+
+# ─── all layers ───────────────────────────────────────────────────────────────
+def read(path, t, names):
+    """All layers for the time t (s). names: {"clouds", "era5", "jma", "wind": files with full path}.
+    Returns {"t", "centre", "layers": {name: data}, "missing": [(name, kind, detail)]}."""
+    here = cyclone.at(path, t)
+    centre = here["lon"], here["lat"]
+    layers, missing = {"centres": here}, []
+    for name, work in (("clouds", lambda: clouds(names["clouds"], centre, t)),
+                       ("era5", lambda: era5(names["era5"], centre, t)),
+                       ("jma", lambda: jma(names["jma"], centre, t)),
+                       ("wind", lambda: wind(names["wind"], centre, t, path))):
+        try:
+            layers[name] = work()
+        except Missing as e:
+            missing.append((name, e.kind, e.detail))
+        except BROKEN as e:
+            missing.append((name, "bad", f"{type(e).__name__}: {e}"))
+    if "clouds" in layers:
+        layers["clouds"], lost = layers["clouds"]
+        if lost:
+            missing.append(("clouds", "part", lost))
+    return {"t": t, "centre": centre, "layers": layers, "missing": missing}
+
+
+def draw(pic, show, T):
+    """The picture with the layers named in `show`. T: the texts (cm_* and cy_* keys). Returns the figure."""
+    centre, t = pic["centre"], pic["t"]
+    layers = {k: v for k, v in pic["layers"].items() if k in show}
+    glow = lambda w: [patheffects.withStroke(linewidth=w, foreground="white")]
+    fig = Figure(figsize=(9, 9.6), layout="constrained")
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot()
+    ax.set_title(T["cm_title"](cyclone.utc(round(t / 60) * 60).strftime("%d.%m.%Y %H:%M")), loc="left")
+    cyclone.base_map(ax, centre, (0, 0), HALF_KM)
+    ax.lines[-1].set(color=COLOUR["shore"], lw=1.1, path_effects=glow(2.2))
+    marks = []
+
+    def when(layer):
+        minute = round(layer["t"] / 60)
+        return T["cm_when"](cyclone.utc(minute * 60), minute - round(t / 60))
+
+    if "clouds" in layers:
+        im = ax.imshow(layers["clouds"]["k"], extent=(-HALF_KM, HALF_KM) * 2, origin="lower", zorder=0,
+                       cmap="YlGnBu_r", vmin=210, vmax=285, interpolation="nearest")
+        fig.colorbar(im, ax=ax, extend="both", shrink=0.8, pad=0.02,
+                     label=T["cm_clouds"] + ", " + when(layers["clouds"]))
+    for name, style in (("jma", "--"), ("era5", "-")):
+        if name in layers:
+            d = layers[name]
+            c = ax.contour(d["x"], d["y"], d["p"], levels=LEVELS, colors=COLOUR[name], linestyles=style,
+                           linewidths=[1.7 if v % 20 == 0 else 0.9 for v in LEVELS], zorder=3)
+            c.set_path_effects(glow(2.4))
+            for text in ax.clabel(c, levels=[v for v in LEVELS if v % 20 == 0], fmt="%d", fontsize=10):
+                text.set(path_effects=glow(3), zorder=6)            # above the wind
+            marks.append(Line2D([], [], color=COLOUR[name], ls=style, lw=1.5, label=f"{T['cm_' + name]}, {when(d)}"))
+    if "wind" in layers:
+        d = layers["wind"]
+        b = ax.barbs(d["x"], d["y"], d["u"], d["v"], length=5.2, linewidth=1.1, color=COLOUR["wind"], zorder=4,
+                     barb_increments=dict(half=2.5, full=5, flag=25), flip_barb=d["south"])
+        b.set_path_effects(glow(2.8))
+        marks.append(Line2D([], [], color=COLOUR["wind"], lw=2, label=f"{T['cm_wind']}, {when(d)}"))
+    if "centres" in layers:
+        d = layers["centres"]
+        spots = [("cm_main", "o", 0.0, 0.0, d["hpa"])]
+        if d["other"]:
+            spots.append(("cm_second", "s", *map(float, pass_preview.flat(d["other"][1], d["other"][0], centre)),
+                          d["other"][2]))
+        side = math.atan2(spots[1][3], spots[1][2]) if len(spots) > 1 else math.radians(225)
+        for (key, mark, x, y, hpa), turn in zip(spots, (math.pi, 0)):   # labels on the outer sides
+            ax.plot(x, y, mark, ms=10, mfc=COLOUR["centre"], mec="black", mew=1.4, zorder=7)
+            ax.annotate(f"{T[key]}\n{hpa:.0f} {T['cy_hpa']}", (x, y),
+                        (x + 260 * math.cos(side + turn), y + 260 * math.sin(side + turn)), ha="center",
+                        va="center", zorder=8, bbox=dict(fc="white", ec="0.3", lw=0.6, pad=2.5),
+                        arrowprops=dict(arrowstyle="-"))
+        if "wind" in layers:
+            x, y = pass_preview.flat(*layers["wind"]["centre"], centre)
+            if math.hypot(x, y) > 50:                              # it has moved since the wind was measured
+                ax.plot(x, y, "o", ms=10, mfc="none", mec=COLOUR["wind"], mew=2, zorder=7, path_effects=glow(4))
+                marks.append(Line2D([], [], ls="", marker="o", ms=9, mfc="none", mec=COLOUR["wind"], mew=2,
+                                    label=T["cm_moved"]))
+    marks.append(Line2D([], [], color=COLOUR["shore"], lw=1.5, label=T["cy_shore"]))
+    fig.legend(handles=marks, loc="outside lower left", ncols=1, frameon=False, fontsize=10)
+    credit = {"clouds": "Himawari-9: JMA, NOAA", "era5": "ERA5: Copernicus, ECMWF", "jma": "JRA-3Q: JMA",
+              "wind": f"ASCAT: © {cyclone.utc(t).year} EUMETSAT"}
+    ax.annotate("; ".join(v for k, v in credit.items() if k in layers), (1, 0), (0, -22), ha="right", va="top",
+                xycoords="axes fraction", textcoords="offset points", fontsize=7.5, color="0.35")
+    return fig
+
+
+# ─── four small maps ──────────────────────────────────────────────────────────
+def small_hours(name, t):
+    """The hours (s) that a small map needs for the pass at t. ERA5 gives the rain and snow of
+    the hour before the written time."""
+    if name == "rain24":
+        last = int(t // cyclone.HOUR)
+        return [h * cyclone.HOUR for h in range(last - 23, last + 1)]
+    return [(math.ceil(t / cyclone.HOUR) if name == "rain" else math.floor(t / cyclone.HOUR + 0.5)) * cyclone.HOUR]
+
+
+def area(centre):
+    """W E S N in whole degrees around the whole map, as era5_get.py wants them."""
+    a = np.linspace(-HALF_KM, HALF_KM, 201)
+    lon, lat = unflat(*np.meshgrid(a, a), centre)
+    south, north = max(math.floor(lat.min()), -90), min(math.ceil(lat.max()), 90)
+    if math.hypot(HALF_KM, HALF_KM) >= math.radians(90 - abs(centre[1])) * R_EARTH:   # a pole may be on the map
+        return [-180, 180, south, north]
+    west, east = math.floor(lon.min()), math.ceil(lon.max())
+    move = 360 if west < -180 else 0
+    return [west + move, east + move, south, north]
+
+
+def _one_grid(names, var, unit, hours, centre):
+    """The fields of all the hours on one and the same grid, or None. First from all the files
+    together; if their areas differ, from each file by itself."""
+    for group in [names] + ([[n] for n in names] if len(names) > 1 else []):
+        with cyclone.Pressure(group, var, unit) as data:
+            fields = [data.field(h, centre[1], centre[0]) for h in hours]
+        if all(f is not None and np.array_equal(f[0], fields[0][0]) and np.array_equal(f[1], fields[0][1])
+               for f in fields):
+            return fields
+    return None
+
+
+def read_small(path, t, names):
+    """The small maps for the time t (s) from the ERA5 files `names` (full paths).
+    Returns {"t", "centre", "here", "maps": {name: data}, "missing": [(name, kind, detail)]};
+    detail: the hours needed (kind "none") or the text of the error ("bad")."""
+    here = cyclone.at(path, t)
+    centre = here["lon"], here["lat"]
+    maps, missing = {}, []
+    for name, (var, unit, _, _) in SMALL.items():
+        hours = small_hours(name, t)
+        try:
+            fields = _one_grid(names, var, unit, hours, centre)
+            if fields is None:                                 # an hour is missing, or the areas differ
+                missing.append((name, "none", hours))
+                continue
+            d = on_map(fields[0][0], fields[0][1], sum(f[2] for f in fields), centre)
+            maps[name] = {"x": d["x"], "y": d["y"], "v": d["p"], "hours": hours}
+        except BROKEN as e:
+            missing.append((name, "bad", f"{type(e).__name__}: {e}"))
+    return {"t": t, "centre": centre, "here": here, "maps": maps, "missing": missing}
+
+
+def draw_small(pic, T):
+    """The small maps that have data, two in a row. T: the texts (cm_* and cy_* keys). Returns the figure."""
+    centre, here, t = pic["centre"], pic["here"], pic["t"]
+    rows = (len(pic["maps"]) + 1) // 2
+    fig = Figure(figsize=(11, 5.3 * rows + 0.8), layout="constrained")
+    FigureCanvasAgg(fig)
+    fig.suptitle(T["cm_title"](cyclone.utc(round(t / 60) * 60).strftime("%d.%m.%Y %H:%M")))
+    glow = [patheffects.withStroke(linewidth=2.2, foreground="white")]
+    spots = [("cm_main", "o", 0.0, 0.0)]
+    if here["other"]:
+        spots.append(("cm_second", "s", *map(float, pass_preview.flat(here["other"][1], here["other"][0], centre))))
+    for k, (name, d) in enumerate(pic["maps"].items()):
+        _, _, colours, steps = SMALL[name]
+        ax = fig.add_subplot(rows, 2, k + 1)
+        cyclone.base_map(ax, centre, (0, 0), HALF_KM)
+        ax.lines[-1].set(color=COLOUR["shore"], lw=1.1, path_effects=glow)
+        ax.set_facecolor("0.85")                               # no data; white: below the first step
+        extend = "max" if steps[0] == 0 else "both"
+        cmap = matplotlib.colormaps[colours].copy()
+        if extend == "both":
+            cmap.set_under("white")
+        im = ax.pcolormesh(d["x"], d["y"], np.ma.masked_invalid(d["v"]), shading="nearest", zorder=0,
+                           cmap=cmap, norm=BoundaryNorm(steps, cmap.N, extend=extend))
+        fig.colorbar(im, ax=ax, shrink=0.85, pad=0.02, ticks=steps, format="%g", label=T["cm_units"][name])
+        first, last = cyclone.utc(d["hours"][0]), cyclone.utc(d["hours"][-1])
+        if name.startswith("rain"):
+            time = T["cm_span"](first - dt.timedelta(hours=1), last)
+        else:
+            time = T["cm_when"](last, round(d["hours"][-1] / 60) - round(t / 60))
+        ax.set_title(f"{T['cm_maps'][name]}\n{time}", loc="left", fontsize=11)
+        for _, mark, x, y in spots:
+            ax.plot(x, y, mark, ms=8, mfc=COLOUR["centre"], mec="black", mew=1.3, zorder=7)
+    marks = [Line2D([], [], ls="", marker=m, ms=8, mfc=COLOUR["centre"], mec="black", mew=1.3, label=T[key])
+             for key, m, _, _ in spots]
+    marks.append(Line2D([], [], color=COLOUR["shore"], lw=1.5, label=T["cy_shore"]))
+    fig.legend(handles=marks, loc="outside lower left", ncols=3, frameon=False, fontsize=10)
+    fig.text(0.995, 0.005, "ERA5: Copernicus, ECMWF", ha="right", va="bottom", fontsize=7.5, color="0.35")
+    return fig

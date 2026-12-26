@@ -13,6 +13,12 @@ Currently supported:
 | ATLAS (photon-counting lidar) | ICESat-2 | NASA Earthdata | ATL13, ATL03, ATL08 |
 | MODIS (infrared radiometer) | Aqua, Terra | NASA Earthdata | MxD11_L2, MxD07_L2, L2P |
 | VIIRS (infrared radiometer) | SNPP, NOAA-20, NOAA-21 | NASA Earthdata | VNP21 / VJ121 / VJ221, L2P |
+| AHI (infrared imager) | Himawari-9 | NOAA open data on Amazon | full-disk images, infrared bands |
+| ASCAT (wind scatterometer) | Metop-B, Metop-C | NASA PO.DAAC | wind over the sea, 12.5 km |
+
+The Cyclone tab also uses two reanalyses (models, not measurements): ERA5
+(Copernicus Climate Data Store) and JRA-3Q of JMA (NCAR; its files are
+downloaded by hand).
 
 Developed on Kara-Bogaz-Gol (41.3 N, 53.6 E), but not tied to any area.
 
@@ -34,6 +40,9 @@ Version 0.2.0 (December 2026). Each version is also a git tag (`v0.2.0`).
 - **`era5_get.py`** — downloads ERA5 sea level pressure and wind at 10 m
   (hourly, 0.25 degrees) over a box from the Copernicus Climate Data Store, as
   one `.nc` file. The size is checked before the download (`--max-mb`).
+  `--vars` chooses other quantities: `vapour`, `cloud` (cloud liquid water) or
+  `rain` (rain and snow of the hour before; alone only). `--hours` takes only
+  some hours of each day.
 - **`himawari_get.py`** — downloads Himawari-9 infrared images (every 10
   minutes, no account): only the chosen strips of the full image, 1 (north) to
   10 (south). The sizes are checked before the download (`--max-mb`).
@@ -64,11 +73,23 @@ Version 0.2.0 (December 2026). Each version is also a git tag (`v0.2.0`).
   ICESat-2 track. Reads only the part of the file over the area.
   `--set 6-10-89` shows 6.925, 10.25 (or `--ten 10.65`) and 89 GHz instead.
   Pixels flagged as radio interference are left out (grey).
+  Outside Kara-Bogaz-Gol the title gives the box (for example
+  "50-60 N, 160-175 E"), and the shoreline comes from `world_shoreline.npz`
+  wherever the shoreline file does not reach.
 - **`amsr2_map.py`** — the same map from a local AMSR2 L1B file
   (23.8 and 36.5 GHz, V and H; `--set 6-10-89` for 6.9, 10.65 and 89 GHz).
 - **`gmi_map.py`** — the same map from a local GMI L1B file, version 08
   (23.8 V, 36.64 V and H; `--set 10-89` for 10.65 and 89 GHz). GMI has no H
   channel at 23.8 GHz.
+- **`cyclone.py`** — finds and draws the path of a cyclone centre in the ERA5
+  pressure files, and searches JAXA's catalogue for the passes over it, for the
+  Cyclone tab (not started by itself).
+- **`cyclone_map.py`** — reads and draws the pictures of the Cyclone tab
+  (not started by itself): Himawari-9 clouds, pressure lines of ERA5 and of JMA
+  (JRA-3Q), ASCAT wind, centres and shoreline; and four small maps of water
+  vapour, cloud water and precipitation from ERA5.
+- **`pass_preview.py`** — draws the small maps beside the passes in the
+  Download and Cyclone tabs (not started by itself).
 - **`track_profile.py`** — brightness temperatures of AMSR2 and AMSR3 along
   an ICESat-2 track (nearest pixel every 1 km), with the water stretches from
   ATL13 and the shoreline. Writes a PNG and a CSV. Same `--set` and `--ten`.
@@ -115,6 +136,7 @@ kept in subfolders:
 | `data/era5` | ERA5 files written by `era5_get.py` |
 | `data/himawari` | Himawari-9 images downloaded by `himawari_get.py` |
 | `data/ascat` | ASCAT wind files written by `ascat_get.py` |
+| `data/jra3q` | JRA-3Q pressure files of JMA (`anl_surf125.YYYYMMDDHH`) |
 | `data/shoreline` | shoreline files; the one for Kara-Bogaz-Gol is included |
 | `data/IceSat-2` | ICESat-2 files read by `bathy_line.py` |
 | `results/pairs` | AMSR2/AMSR3 pair lists |
@@ -135,7 +157,8 @@ repository.
 
 Double-click `start_coincidence.pyw`, or a desktop shortcut to it. The
 interface opens in the browser and no console window stays open. Stop it with
-the Exit button in the sidebar: closing the browser tab does not stop it.
+the Exit button in the sidebar, which also closes the browser tab where the
+browser allows it; closing the tab by hand does not stop the program.
 If it is already running, the launcher only opens the page again.
 
 `start_coincidence.bat` starts the same interface with a console window,
@@ -155,14 +178,6 @@ The interface can be used from this computer only. Tabs:
   L1B), optionally compared with a pairs list (needs the internet; the new list
   goes to `results/gmi_passes`), and the saved lists. "Advanced settings" in the
   sidebar chooses the catalogue: JAXA (default) or NASA.
-- **Download** — AMSR3, AMSR2 or GMI area download over SFTP (as `amsr3_get.py`).
-  Only the passes ticked in the list are downloaded. A small map beside each pass
-  shows its strip across the area; it is drawn from the outline in JAXA's catalogue,
-  so the edge of the strip is an estimate (about 25 km for GMI). The shoreline of
-  these maps is Natural Earth, 1:50 million (public domain). The
-  user name and the path of the key file are remembered on this computer after a
-  login that works (`data/download_login.json`, not in git); the key itself is
-  never stored.
 - **Map** — AMSR3, AMSR2 or GMI map from a local file, with a choice of
   channels. The colours go from violet (cold) to red (warm); two handles per
   panel set the lowest and highest temperature of the colours. "Colour scale"
@@ -171,6 +186,36 @@ The interface can be used from this computer only. Tabs:
   writes the map to `results/maps`. With an ICESat-2 track,
   the depth picture of that track follows under the map; its button
   downloads it through the browser (nothing is written to the folder).
+- **Cyclone** — follows the centre of a past cyclone from one place and time
+  (UTC), hour by hour, forward and back, in the ERA5 pressure of `data/era5`
+  (from `era5_get.py`): map with the shoreline, and table. The path ends where
+  the low has no centre of its own any more; it never jumps to another low.
+  After "Accept this path", "Find passes" lists the passes of AMSR2, AMSR3 and
+  GMI with the moving centre inside their swath, each with a small map, the
+  pressure and the part covered within 500 km; passes up to 30 minutes before the
+  first or after the last hour of the path count too (needs the internet, no account;
+  no data are downloaded). "Open in the Download tab" takes one pass to that tab,
+  with a circle around the centre filled in; the circle is smaller where it would
+  cross the 180 meridian.
+  "Draw the picture" makes one map for the time of the chosen pass from files in
+  `data`: clouds (`himawari_get.py`, at most 30 minutes from the pass), pressure
+  lines of ERA5 and of JMA, wind (`ascat_get.py`, at most 6 hours) and centres.
+  Each layer can be hidden and shows its own time; missing data are named, with
+  their size. The JMA lines need JRA-3Q files (`anl_surf125.YYYYMMDDHH`) in
+  `data/jra3q` and the library `eccodes` (`pip install eccodes`, optional).
+  Under it are four small maps of the same area from ERA5 (a model, not a
+  measurement): total water vapour and cloud liquid water at the nearest full
+  hour, precipitation of the hour with the pass and of the 24 hours before.
+  Maps without data are left out, and the tab shows the command that downloads them.
+- **Download** — AMSR3, AMSR2 or GMI area download over SFTP (as `amsr3_get.py`).
+  Only the passes ticked in the list are downloaded. The downloaded areas
+  (`data/..._subsets`) cannot be drawn in the interface yet. A small map beside each pass
+  shows its strip across the area; it is drawn from the outline in JAXA's catalogue,
+  so the edge of the strip is an estimate (about 25 km for GMI). The shoreline of
+  these maps is Natural Earth, 1:50 million (public domain). The
+  user name and the path of the key file are remembered on this computer after a
+  login that works (`data/download_login.json`, not in git); the key itself is
+  never stored.
 
 The language can be switched in the sidebar.
 
@@ -200,6 +245,7 @@ python amsr3_get.py --start 2025-09-18 --user NAME --key "C:\keys\privatekey.key
 python amsr3_get.py --inst AMSR2 --start 2025-09-18 --user NAME --key "C:\keys\privatekey.key"
 python amsr3_get.py --inst GMI --start 2025-10-18 --user NAME --key "C:\keys\privatekey.key"
 python era5_get.py --box 135 185 30 65 --start 2026-11-28 --end 2026-11-30
+python era5_get.py --vars rain --box 135 185 30 65 --start 2026-11-28 --end 2026-11-30
 python himawari_get.py --time "2026-11-29 14:30" "2026-11-30 00:20" --strips 1 2
 python ascat_get.py --sat C --time "2026-11-29 22:13" "2026-11-29 23:53" --box 143 190 40 64
 python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"

@@ -70,9 +70,9 @@ def main():
         if proc.poll() is not None:
             tell("The interface did not start.\n"
                  "Start start_coincidence.bat to see the error message.\n\n"
-                 "Интерфейс не запустился.\n"
-                 "Запустите start_coincidence.bat, чтобы увидеть сообщение "
-                 "об ошибке.")
+                 "Не удалось запустить программу.\n"
+                 "Запустите start_coincidence.bat: в его окне будет видно "
+                 "сообщение об ошибке.")
             return
         time.sleep(1)
 

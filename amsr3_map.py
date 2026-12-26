@@ -13,7 +13,8 @@ Example (Kara-Bogaz-Gol, defaults):
 
 Inputs:
   --nc     AMSR3 L1B NetCDF file (S1BTBB)
-  --shore  shoreline CSV (lon,lat; empty line = break), e.g. kbg_shoreline_gshhs.csv
+  --shore  shoreline CSV (lon,lat; empty line = break), e.g. kbg_shoreline_gshhs.csv.
+           Where this file does not reach, the world shoreline (world_shoreline.npz) is drawn.
   --track  ATL13 CSV written by bathy_test.py (columns beam, lat, lon), or "none"
 Output: amsr3_<YYYYMMDD_HHMM>_<A|D>.png, with the frequencies added for --set 6-10-89
 (name gets _2, _3 ... if it exists; never overwritten).
@@ -58,6 +59,8 @@ FIXED = {
         89.0: [(235, 275), (180, 270)]},
 }
 RFI_COLOR = "#adb5bd"  # pixels left out because of radio interference
+WORLD_SHORE = os.path.join(paths.HERE, "world_shoreline.npz")  # Natural Earth, see pass_preview.py
+KBG_AREA = (51.3, 56.2, 39.2, 43.7)  # W, E, S, N: a map inside this box is titled "Kara-Bogaz-Gol"
 
 # Text inside the picture, English and Russian (console messages stay English)
 TEXT = {
@@ -67,11 +70,17 @@ TEXT = {
         "panel": lambda name, p: f"{name} {p}-pol",
         "cbar": "Brightness temperature, K",
         "shore": "Shoreline (GSHHS)",
+        "shore_world": "Shoreline (Natural Earth)",
+        "shore_both": "Shoreline (GSHHS, Natural Earth)",
         "track": "ICESat-2 track",
         "atl13": "ATL13 water",
         "lon": "Longitude, °E",
         "lat": "Latitude, °N",
         "area": "Kara-Bogaz-Gol",
+        "nsew": ("N", "S", "E", "W"),
+        "num": lambda v: f"{round(v, 2):g}",
+        "span": lambda a, b, h: f"{a}-{b} {h}",
+        "span2": lambda a, ha, b, hb: f"{a} {ha}-{b} {hb}",
         "note": "Violet = cold (water), red = warm (land)",
         "rfi": "Radio interference (left out)",
     },
@@ -81,12 +90,18 @@ TEXT = {
         "panel": lambda name, p: f"{name}, поляризация {p}",
         "cbar": "Радиояркостная температура, К",
         "shore": "Береговая линия (GSHHS)",
-        "track": "Трек ICESat-2",
-        "atl13": "вода ATL13",
+        "shore_world": "Береговая линия (Natural Earth)",
+        "shore_both": "Береговая линия (GSHHS, Natural Earth)",
+        "track": "Трасса ICESat-2",
+        "atl13": "вода по ATL13",
         "lon": "Долгота, ° в. д.",
         "lat": "Широта, ° с. ш.",
         "area": "Кара-Богаз-Гол",
-        "note": "Фиолетовый — холодно (вода), красный — тепло (суша)",
+        "nsew": ("с. ш.", "ю. ш.", "в. д.", "з. д."),
+        "num": lambda v: f"{round(v, 2):g}".replace(".", ","),
+        "span": lambda a, b, h: f"{a}–{b}° {h}",
+        "span2": lambda a, ha, b, hb: f"{a}° {ha} – {b}° {hb}",
+        "note": "Фиолетовый — холоднее (вода), красный — теплее (суша)",
         "rfi": "Радиопомехи (исключены)",
     },
 }
@@ -191,6 +206,79 @@ def read_shore(path):
     return np.array(lon), np.array(lat)
 
 
+def area_name(box, lang="en"):
+    """Name of the map area for the title: Kara-Bogaz-Gol for a box inside KBG_AREA, otherwise
+    the box itself, for example "50-60 N, 160-175 E"."""
+    T = TEXT.get(lang, TEXT["en"])
+    W, E, S, N = box
+    if KBG_AREA[0] <= W and E <= KBG_AREA[1] and KBG_AREA[2] <= S and N <= KBG_AREA[3]:
+        return T["area"]
+    north, south, east, west = T["nsew"]
+
+    def span(a, b, plus, minus):
+        if a >= 0:
+            return T["span"](T["num"](a), T["num"](b), plus)
+        if b <= 0:
+            return T["span"](T["num"](-b), T["num"](-a), minus)
+        return T["span2"](T["num"](-a), minus, T["num"](b), plus)
+
+    return f"{span(S, N, north, south)}, {span(W, E, east, west)}"
+
+
+def world_shore(box, margin=2.0):
+    """World shoreline (world_shoreline.npz) on the area and up to `margin` degrees around it:
+    lon, lat, with NaN between the lines. None if the file is missing or damaged."""
+    W, E, S, N = box
+    try:
+        with np.load(WORLD_SHORE) as f:
+            lon, lat = f["lon"] / 100, f["lat"] / 100  # stored in 0.01 degree; -32768 between lines
+    except Exception as e:  # missing or damaged: the map is still drawn
+        print(f"World shoreline file {WORLD_SHORE} not read ({type(e).__name__})")
+        return None
+    xs, ys = [np.nan], [np.nan]
+    for shift in (-360, 0, 360):  # the file runs from 180 W to 180 E; a box may be given up to 360 E
+        x = lon + shift
+        keep = (x >= W - margin) & (x <= E + margin) & (lat >= S - margin) & (lat <= N + margin)
+        # one NaN for each run of points left out
+        first = ~keep & np.concatenate([[True], keep[:-1]])
+        xs = np.concatenate([xs, np.where(keep, x, np.nan)[keep | first]])
+        ys = np.concatenate([ys, np.where(keep, lat, np.nan)[keep | first]])
+    return xs, ys
+
+
+def _on_map(lon, lat, box):
+    """True if a piece of the line lies on the map (a piece may cross it without a point inside)."""
+    W, E, S, N = box
+    x1, x2, y1, y2 = lon[:-1], lon[1:], lat[:-1], lat[1:]
+    return bool(((np.minimum(x1, x2) <= E) & (np.maximum(x1, x2) >= W)
+                 & (np.minimum(y1, y2) <= N) & (np.maximum(y1, y2) >= S)).any())
+
+
+def shoreline(shore_path, box, T):
+    """Shoreline for a map of the area: (lon, lat, text for the legend), or None if no shoreline
+    lies on the map. The shoreline file is drawn where it reaches (the rectangle around its
+    points); the rest of the map gets the world shoreline."""
+    own = read_shore(shore_path) if os.path.exists(shore_path) else None
+    if own is None and shore_path.lower() != "none":
+        print(f"Shoreline file {shore_path} not found")
+    if own is not None and not np.isfinite(own[0]).any():
+        own = None
+    world = world_shore(box)
+    if own is not None and world is not None:
+        x, y = world
+        inside = ((x > np.nanmin(own[0])) & (x < np.nanmax(own[0]))
+                  & (y > np.nanmin(own[1])) & (y < np.nanmax(own[1])))
+        world = np.where(inside, np.nan, x), np.where(inside, np.nan, y)
+    parts = [(xy, key) for xy, key in ((own, "shore"), (world, "shore_world"))
+             if xy is not None and _on_map(*xy, box)]
+    if not parts:
+        print("No shoreline on this map")
+        return None
+    lon = np.concatenate([np.append(xy[0], np.nan) for xy, _ in parts])
+    lat = np.concatenate([np.append(xy[1], np.nan) for xy, _ in parts])
+    return lon, lat, T["shore_both"] if len(parts) == 2 else T[parts[0][1]]
+
+
 def read_track(path):
     """Track points for the map. Points closer together than TRACK_STEP look like one dot,
     so only one of them is kept: tens of thousands of dots make the drawing very slow."""
@@ -255,9 +343,7 @@ def draw_map(nc, shore_path, track_path, box, lang="en", channels=None):
                     print(f"{freq} GHz {p}: {int(rfi.sum())} pixels flagged RFI_contaminated - left out")
                 data[ch, p] = (lon, lat, tb)
 
-    shore = read_shore(shore_path) if os.path.exists(shore_path) else None
-    if shore is None:
-        print(f"Shoreline file {shore_path} not found - map drawn without it")
+    shore = shoreline(shore_path, box, T)
     track = None
     if track_path.lower() != "none":
         if os.path.exists(track_path):
@@ -284,7 +370,7 @@ def draw_map(nc, shore_path, track_path, box, lang="en", channels=None):
                 im = ax.scatter(lon[ok], lat[ok], c=tb[ok], s=40, marker="s", cmap=cmap, vmin=vmin, vmax=vmax)
             fig.colorbar(im, ax=ax, shrink=0.85, label=T["cbar"])
             if shore is not None:
-                ax.plot(*shore, color=SHORE_COLOR, lw=1.0, label=T["shore"])
+                ax.plot(*shore[:2], color=SHORE_COLOR, lw=1.0, label=shore[2])
             if track is not None:
                 draw_track(ax, track, track_label(track_path, T))
             ax.set_xlim(W, E)
@@ -305,7 +391,7 @@ def draw_map(nc, shore_path, track_path, box, lang="en", channels=None):
         fig.legend(handles, labels, loc="lower center", ncol=2, markerscale=6, frameon=False,
                    bbox_to_anchor=(0.5, -0.04))
     when_txt = when.strftime("%Y-%m-%d %H:%M UTC") if when else (m.group(1) if m else "")
-    fig.suptitle(f"AMSR3 L1B, {when_txt} ({direction}) - {T['area']}\n{T['note']}")
+    fig.suptitle(f"AMSR3 L1B, {when_txt} ({direction}) - {area_name(box, lang)}\n{T['note']}")
 
     tag = "" if channels == SETS["23-36"] else "_" + "-".join(f"{float(fr):g}" for _, fr in channels)
     out = (f"amsr3_{when.strftime('%Y%m%d_%H%M')}_{m.group(2)}{tag}.png" if when and m

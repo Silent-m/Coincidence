@@ -5,6 +5,14 @@ What changed for users, newest first.
 ## Unreleased
 
 ### Added
+- Cyclone tab: follows the centre of a past cyclone from one place and time in ERA5 pressure, with a map and a table.
+- Cyclone tab: after the path is accepted, lists the passes of AMSR2, AMSR3 and GMI over the moving centre, with small maps and ticks; one pass at a time can be taken to the Download tab.
+- Cyclone tab: a picture for the time of the chosen pass with clouds (Himawari-9), pressure lines (ERA5 and JMA), wind (ASCAT) and centres; each layer can be hidden and shows its own time.
+- Cyclone tab: under the picture, four small maps from ERA5: water vapour, cloud liquid water, precipitation in one hour and in 24 hours. ERA5 precipitation files of different areas can lie together in `data/era5`.
+- Cyclone tab: the commands shown for missing data start with `py` on Windows and with `python3` on Mac and Linux.
+- Download and Cyclone tabs: "Select all" and "Deselect all" above the list of passes.
+- Download tab: shows a rough estimate of the traffic before the download.
+- `era5_get.py`: water vapour, cloud liquid water and precipitation can be downloaded too (`--vars`), and only chosen hours (`--hours`).
 - `ascat_get.py`: downloads ASCAT wind speed and direction (Metop-B, Metop-C), only the part of a pass over an area. NASA Earthdata account needed.
 - `himawari_get.py`: downloads Himawari-9 infrared images (cloud temperature), only the strips needed. No account. The sizes are checked before the download.
 - `era5_get.py`: downloads ERA5 sea level pressure and wind over an area (hourly, Copernicus account needed). The size is checked before the download.
@@ -13,7 +21,20 @@ What changed for users, newest first.
 - Licence: MIT for the program. The shoreline file keeps the licence of its source (GSHHG, LGPL).
 
 ### Changed
+- The Download tab is now the last tab on the right.
+- The Exit button also closes the browser tab of the program, where the browser allows it.
+- The Russian texts of the interface, maps and pictures are rewritten in clearer language.
 - Map tab: a map with an ICESat-2 track is redrawn several times faster after a change of colours, and the pictures are not made again when nothing in them has changed.
+
+### Fixed
+- Map tab: if a picture cannot be saved, a plain message says why, instead of an error page.
+- Cyclone tab: passes up to 30 minutes before the first or after the last hour of the path are found too, so a path of one single hour can have passes.
+- `himawari_get.py`: after a lost connection the message names the unfinished file.
+- Cyclone tab: for a cyclone just east of the 180 meridian, the suggested ERA5 area is no longer cut at 180.
+- Maps outside Kara-Bogaz-Gol: the title gives the box (for example "50-60 N, 160-175 E") instead of "Kara-Bogaz-Gol", and the shoreline is drawn there too, from the world shoreline file.
+
+### Known limits
+- Areas saved by the Download tab (`data/..._subsets`) cannot be drawn in the interface yet.
 
 ## 0.2.0 - 2026-12-24
 

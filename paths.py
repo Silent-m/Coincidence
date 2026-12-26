@@ -24,6 +24,7 @@ FOLDERS = {
     "era5": "data/era5",
     "himawari": "data/himawari",
     "ascat": "data/ascat",
+    "jra3q": "data/jra3q",
     "shoreline": "data/shoreline",
     # results
     "pairs": "results/pairs",

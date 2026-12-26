@@ -31,8 +31,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import paths
-from amsr3_map import (CMAP, SHORE_COLOR, TEXT, draw_track, read_shore, read_track,
-                       save_png, track_label)
+from amsr3_map import (CMAP, SHORE_COLOR, TEXT, area_name, draw_track, read_track,
+                       save_png, shoreline, track_label)
 
 # channel sets, GHz as in the AMSR2 variable names (10.7 = the 10.65 GHz channel)
 SETS = {"23-36": ["23.8", "36.5"], "6-10-89": ["6.9", "10.7", "89.0"]}
@@ -171,9 +171,7 @@ def draw_map(h5, shore_path, track_path, box, lang="en", channels=None):
                     raise SystemExit(f"{freq} GHz {p}: {tb.shape} pixels but {lat.shape} positions")
                 data[freq, p] = (lon, lat, tb)
 
-    shore = read_shore(shore_path) if os.path.exists(shore_path) else None
-    if shore is None:
-        print(f"Shoreline file {shore_path} not found - map drawn without it")
+    shore = shoreline(shore_path, box, T)
     track = None
     if track_path.lower() != "none":
         if os.path.exists(track_path):
@@ -197,7 +195,7 @@ def draw_map(h5, shore_path, track_path, box, lang="en", channels=None):
                 im = ax.scatter(lon[ok], lat[ok], c=tb[ok], s=40, marker="s", cmap=CMAP, vmin=vmin, vmax=vmax)
             fig.colorbar(im, ax=ax, shrink=0.85, label=T["cbar"])
             if shore is not None:
-                ax.plot(*shore, color=SHORE_COLOR, lw=1.0, label=T["shore"])
+                ax.plot(*shore[:2], color=SHORE_COLOR, lw=1.0, label=shore[2])
             if track is not None:
                 draw_track(ax, track, track_label(track_path, T))
             ax.set_xlim(W, E)
@@ -214,7 +212,7 @@ def draw_map(h5, shore_path, track_path, box, lang="en", channels=None):
         fig.legend(handles, labels, loc="lower center", ncol=2, markerscale=6, frameon=False,
                    bbox_to_anchor=(0.5, -0.04))
     when_txt = when.strftime("%Y-%m-%d %H:%M UTC") if when else (m.group(1) if m else "")
-    fig.suptitle(f"AMSR2 L1B, {when_txt} ({direction}) - {T['area']}\n{T['note']}")
+    fig.suptitle(f"AMSR2 L1B, {when_txt} ({direction}) - {area_name(box, lang)}\n{T['note']}")
 
     tag = "" if channels == SETS["23-36"] else "_" + "-".join(
         f"{float(LABEL.get(fr, fr)):g}" for fr in channels)

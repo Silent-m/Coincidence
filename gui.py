@@ -4,10 +4,10 @@ Run from the project folder:
     python -m streamlit run gui.py --server.port 8510 --server.address localhost
 (without --server.address localhost other computers could open it; it then refuses to work)
 
-Only the pair search (JAXA catalogue), the GMI search (JAXA or NASA catalogue) and
-the Download tab (catalogue and SFTP) use the internet; the rest only reads files
-already in the folder. Files written: a new CSV after each pair or GMI search, a map
-PNG on request, and the downloaded areas in data/amsr3_subsets, data/amsr2_subsets or
+Only the pair search and the search for passes over a cyclone (JAXA catalogue), the GMI
+search (JAXA or NASA catalogue) and the Download tab (catalogue and SFTP) use the internet;
+the rest only reads files already in the folder. Files written: a new CSV after each pair or GMI search, a map
+or cyclone PNG on request, and the downloaded areas in data/amsr3_subsets, data/amsr2_subsets or
 data/gmi_subsets. Data and results are looked for in their subfolders (see paths.py) and at
 the top of the project folder. A file that exists is never overwritten (_2, _3 ... are added).
 The one exception is data/download_login.json: the last G-Portal user name and key path that
@@ -31,6 +31,9 @@ import amsr2_map
 import amsr3_get
 import amsr3_map
 import coincidence
+import cyclone
+import cyclone_map
+import era5_get
 import gmi_map
 import pass_preview
 import paths
@@ -47,7 +50,13 @@ st.set_page_config(
 
 HERE = os.path.dirname(os.path.abspath(__file__))  # data and results are looked for here
 LOGIN = os.path.join(HERE, "data", "download_login.json")  # user name + key path, never the key
+PYTHON = "py" if os.name == "nt" else "python3"  # how the commands shown in the Cyclone tab start
 FIRST_DATA = dt.date(2012, 7, 1)  # earliest day in the date fields: AMSR2 data start in July 2012
+# After Exit. A browser lets a page close its own tab only if nothing else was opened in that tab
+# before; otherwise it does nothing and the message stays. The page itself has to ask: Chrome does
+# not accept it from the frame this script runs in.
+CLOSE_TAB = ("<script>const page = window.parent.document, ask = page.createElement('script');"
+             "ask.textContent = 'window.close()'; page.body.append(ask);</script>")
 
 
 def files(pattern, *kinds):
@@ -177,6 +186,27 @@ def _show_kept(tab):
         st.success(L[what](*args))
 
 
+def _tick_all(tab, on):
+    """Select all / Deselect all: the list is made anew (new number in its key), all ticked or none."""
+    n = st.session_state[f"_{tab}_n"] + 1
+    st.session_state.update({f"_{tab}_n": n, f"_{tab}_ticks": (n, on)})
+
+
+def _first_ticks(tab, count):
+    """The ticks of a new list: all, unless "Deselect all" has made this list."""
+    n, on = st.session_state.get(f"_{tab}_ticks", (None, True))
+    return [on or n != st.session_state[f"_{tab}_n"]] * count
+
+
+def _tick_buttons(place, tab, ticks):
+    """The two buttons above a list (as in Lerma); off when there is nothing to change."""
+    c1, c2, _ = place.columns([1, 1, 4])
+    c1.button(L["tick_all"], key=f"{tab}_all", on_click=_tick_all, args=(tab, True),
+              disabled=bool(ticks.all()), width="stretch")
+    c2.button(L["tick_none"], key=f"{tab}_none", on_click=_tick_all, args=(tab, False),
+              disabled=not ticks.any(), width="stretch")
+
+
 def date_inputs(prefix, first, last):
     """First and last day, same fields in every tab (keys start with prefix), as in Lerma.
     first, last: the days shown at the start. Returns the two chosen days."""
@@ -210,11 +240,13 @@ def area_inputs(prefix):
             cs.number_input(L["south"], value=40.2, step=0.1, format="%.2f", key=f"{prefix}_s"),
             cn.number_input(L["north"], value=42.7, step=0.1, format="%.2f", key=f"{prefix}_n")]}
     else:
+        for k, v in (("lon", 53.6), ("lat", 41.3), ("r", 60.0)):   # the Cyclone tab can set them
+            st.session_state.setdefault(f"{prefix}_{k}", v)
         cx, cy, cr = st.columns(3)
         args = {"circle": [
-            cx.number_input(L["get_lon"], value=53.6, step=0.1, format="%.2f", key=f"{prefix}_lon"),
-            cy.number_input(L["get_lat"], value=41.3, step=0.1, format="%.2f", key=f"{prefix}_lat"),
-            cr.number_input(L["get_radius"], value=60.0, step=5.0, format="%.0f", key=f"{prefix}_r")]}
+            cx.number_input(L["get_lon"], step=0.1, format="%.2f", key=f"{prefix}_lon"),
+            cy.number_input(L["get_lat"], step=0.1, format="%.2f", key=f"{prefix}_lat"),
+            cr.number_input(L["get_radius"], step=5.0, format="%.0f", key=f"{prefix}_r")]}
     try:
         return amsr3_get.Area(**args)
     except ValueError:
@@ -228,8 +260,8 @@ def area_inputs(prefix):
 def _keep_choices():
     for k in list(st.session_state):
         if (k in ("ps_form", "gs_form", "get_form", "pairs_pass", "gs_pairs", "map_set", "map_track",
-                  "map_scale", "map_region")
-                or str(k).startswith(("get_chans_", "map_nc_"))):
+                  "map_scale", "map_region", "cy_pick")
+                or str(k).startswith(("get_chans_", "map_nc_", "cm_on_"))):
             st.session_state[k] = st.session_state[k]
 
 
@@ -272,7 +304,8 @@ with st.sidebar:
     st.markdown("---")
     if st.button(L["btn_exit"], help=L["exit_help"], width="stretch", key="k_exit"):
         st.warning(L["shutting"])
-        time.sleep(1)  # let the message reach the browser
+        st.iframe(CLOSE_TAB, height=1)  # runs the script; 0 is refused, 1 pixel is not seen
+        time.sleep(1)  # let the message and the script reach the browser
         os._exit(0)    # stops the program (same as Lerma)
 
 
@@ -300,7 +333,8 @@ st.caption(L["subtitle"])
 # the same tab under its new name (same pattern as Lerma).
 if "_tab_idx" not in st.session_state:
     st.session_state["_tab_idx"] = 0
-_tab_labels = [L["tab_pairs"], L["tab_ice"], L["tab_gmi"], L["tab_get"], L["tab_map"]]
+_tab_labels = [L["tab_pairs"], L["tab_ice"], L["tab_gmi"], L["tab_map"], L["tab_cyclone"],
+               L["tab_get"]]
 st.session_state["_tab_key"] = _tab_labels[st.session_state["_tab_idx"]]
 
 
@@ -309,8 +343,8 @@ def _on_tab_change():
         st.session_state["_tab_idx"] = _tab_labels.index(st.session_state["_tab_key"])
 
 
-tab_pairs, tab_ice, tab_gmi, tab_get, tab_map = st.tabs(_tab_labels, key="_tab_key",
-                                                        on_change=_on_tab_change)
+tab_pairs, tab_ice, tab_gmi, tab_map, tab_cyclone, tab_get = st.tabs(
+    _tab_labels, key="_tab_key", on_change=_on_tab_change)
 
 # ─── AMSR2 / AMSR3 pairs ──────────────────────────────────────────────────────
 with tab_pairs:
@@ -590,8 +624,11 @@ with tab_map:
                 st.session_state["_map_png"] = (shown, amsr3_map.png_bytes(fig))
             st.image(st.session_state["_map_png"][1], width="stretch")
             if st.button(L["save"], key="map_save"):
-                used = amsr3_map.save_png(fig, paths.new(out, "maps"))
-                st.success(L["saved"](os.path.relpath(used, HERE)))
+                try:
+                    used = amsr3_map.save_png(fig, paths.new(out, "maps"))
+                    st.success(L["saved"](os.path.relpath(used, HERE)))
+                except OSError as e:
+                    _show_stop("write", f"{type(e).__name__}: {e}")
 
         if "_depth" in st.session_state:  # under the map, its own PNG (download as in Lerma)
             dfig, dout, dsrc = st.session_state["_depth"]
@@ -614,7 +651,8 @@ with tab_get:
     inst = amsr3_get.INSTRUMENTS[inst_key]
     d0, d1 = date_inputs("get", dt.date(2025, 9, 18), dt.date(2025, 9, 18))
     area = area_inputs("get")
-    cover = st.slider(L["get_cover"], 5, 100, 90, step=5, key="get_cover")
+    st.session_state.setdefault("get_cover", 90)
+    cover = st.slider(L["get_cover"], 5, 100, step=5, key="get_cover")
     st.session_state.setdefault(f"get_chans_{inst_key}", list(inst["default"]))
     chans = st.multiselect(L["get_chans"], list(inst["channels"]),
                            format_func=L["ghz"], key=f"get_chans_{inst_key}")
@@ -659,6 +697,8 @@ with tab_get:
         st.info(L["get_research"])
     elif found:
         _, passes, maps = found
+        if passes and passes is st.session_state.get("_get_from_cyclone"):
+            st.info(L["get_from_cy"](inst_key, passes[0]["t"].strftime("%d.%m.%Y %H:%M")))
         if not passes:
             st.info(L["get_none"])
         else:
@@ -667,8 +707,9 @@ with tab_get:
             up, down = ((L["asc"], L["desc"]) if inst_key == "GMI"   # GMI passes at any hour
                         else (L["pass_day"], L["pass_night"]))
             cols = L["get_cols"]
+            buttons = st.container()             # filled below, when the ticks are known
             table = st.data_editor(pd.DataFrame({
-                "tick": [True] * len(passes),
+                "tick": _first_ticks("get", len(passes)),
                 "map": maps or [None] * len(passes),
                 "time": [p["t"].strftime("%Y-%m-%d %H:%M") for p in passes],
                 "pass": [up if p["dir"] == "A" else down for p in passes],
@@ -680,8 +721,12 @@ with tab_get:
                 disabled=["map", "time", "pass", "file"], hide_index=True, width="stretch",
                 row_height=100 if maps else None,
                 key=f"get_ticks_{st.session_state['_get_n']}")   # new search: all ticked again
+            _tick_buttons(buttons, "get", table["tick"])
             chosen = [p for p, t in zip(passes, table["tick"]) if t]
             st.caption(L["get_ticked"](len(chosen), len(passes)))
+            if chosen and chans:
+                st.caption(L["get_mb"](len(chosen) * amsr3_get.estimate_mb(inst, chans, area),
+                                       amsr3_get.MAX_PASS_MB))
             ready = bool(user and keyfile and chans and chosen)
             if not ready:
                 st.caption(L["get_need"])
@@ -699,3 +744,286 @@ with tab_get:
                     except Exception as e:           # not foreseen: still say what happened
                         _keep("get", "stop", "other", f"{type(e).__name__}: {e}")
     _show_kept("get")
+
+# ─── Cyclone ──────────────────────────────────────────────────────────────────
+
+
+def _need_pressure(lat, lon, when):
+    """What to download when there is no pressure for this place and hour: size and command."""
+    west, east = lon - 30, lon + 30
+    if west < -180:                    # across the 180 meridian: E above 180, as era5_get.py needs
+        west, east = west + 360, east + 360
+    south, north = max(lat - 20, -90), min(lat + 20, 90)
+    first, last = when.date() - dt.timedelta(days=1), when.date() + dt.timedelta(days=1)
+    if first.month != when.month:       # an order holds days of one calendar month
+        first = when.date()
+    if last.month != when.month:
+        last = when.date()
+    mb = era5_get.estimate_mb(era5_get.make_request([west, east, south, north], first, last))
+    st.warning(L["cy_need"](mb))
+    st.code(f"{PYTHON} era5_get.py --box {west:g} {east:g} {south:g} {north:g} "
+            f"--start {first} --end {last}", language=None)
+
+
+def _layer_missing(name, kind, detail):
+    """Why a layer is not in the picture, and how to get its data. Nothing is downloaded here."""
+    if kind == "bad":
+        st.warning(L["cm_bad"](L["cm_layers"][name]))
+        with st.expander(L["get_details"], expanded=False):
+            st.code(detail, language=None)
+    elif kind in ("unseen", "library"):
+        st.info(L[f"cm_{kind}"])
+        if kind == "library":
+            st.code(f"{PYTHON} -m pip install eccodes", language=None)
+    elif name == "clouds":                       # no image, or some strips are missing
+        start, strips = detail
+        st.info(L["cm_no_clouds"](kind == "part", 2 * len(strips)))
+        st.code(f'{PYTHON} himawari_get.py --time "{cyclone.utc(start):%Y-%m-%d %H:%M}" --strips '
+                + " ".join(map(str, strips)), language=None)
+    elif name == "jma":
+        when = cyclone.utc(detail)
+        st.info(L["cm_no_jma"])
+        st.code(f"https://osdf-director.osg-htc.org/ncar/gdex/d640001/anl_surf125/{when:%Y%m}/"
+                f"anl_surf125.{when:%Y%m%d%H}", language=None)
+    else:
+        st.info(L[f"cm_no_{name}"])
+
+
+def _small_missing(pic):
+    """Which small maps have no data, and the commands that download them. Nothing is downloaded here."""
+    need = {}
+    for name, kind, detail in pic["missing"]:
+        if kind == "bad":
+            st.warning(L["cm_bad"](L["cm_maps"][name]))
+            with st.expander(L["get_details"], expanded=False):
+                st.code(detail, language=None)
+        else:                                    # rain has its own order, one order per calendar month
+            rain = name.startswith("rain")
+            for h in map(cyclone.utc, detail):
+                order = need.setdefault((rain, h.year, h.month), {"maps": [], "names": [], "hours": set()})
+                order["hours"].add(h)
+                if name not in order["maps"]:
+                    order["maps"].append(name)
+                    order["names"] += [n for n in ["rain" if rain else name] if n not in order["names"]]
+    if not need:
+        return
+    box, mb, lines = cyclone_map.area(pic["centre"]), 0, []
+    for (rain, *_), order in need.items():
+        first, last = min(order["hours"]).date(), max(order["hours"]).date()
+        hours = range(24) if rain else sorted({h.hour for h in order["hours"]})
+        mb += era5_get.estimate_mb(era5_get.make_request(box, first, last, order["names"], hours))
+        lines.append(f"{PYTHON} era5_get.py --vars {' '.join(order['names'])} "
+                     + ("" if rain else f"--hours {' '.join(map(str, hours))} ")
+                     + f"--box {' '.join(map(str, box))} --start {first} --end {last}")
+    maps = [L["cm_maps"][n] for n in cyclone_map.SMALL if any(n in o["maps"] for o in need.values())]
+    st.info(L["cm_no_small"](maps, mb))
+    st.code("\n".join(lines), language=None)
+
+
+def _small_maps(pic, p):
+    """The four small maps under the main picture, with their own button to save them."""
+    st.markdown(f"#### {L['cm_small']}")
+    small = pic["small"]
+    if small["maps"]:
+        if pic.get("small_lang") != _L:          # drawn again only in another language
+            pic["small_fig"] = cyclone_map.draw_small(small, L)
+            pic["small_png"], pic["small_lang"] = amsr3_map.png_bytes(pic["small_fig"], dpi=130), _L
+        st.columns([4, 1])[0].image(pic["small_png"], width="stretch")
+        st.caption(L["cm_small_note"])
+        if st.button(L["save"], key="cm_save_small"):
+            try:
+                used = amsr3_map.save_png(pic["small_fig"],
+                                          paths.new(f"cyclone_{p['t']:%Y%m%d_%H%M}_water.png", "maps"))
+                st.success(L["saved"](os.path.relpath(used, HERE)))
+            except OSError as e:
+                _show_stop("write", f"{type(e).__name__}: {e}")
+    _small_missing(small)
+
+
+def _cyclone_picture(cy, p):
+    """The main picture for the pass p: a button, a tick box for each layer, the map; then the small maps."""
+    st.markdown("---")
+    st.markdown(f"#### {L['cm_head']}")
+    st.caption(L["cm_help"])
+    t = p["t"].timestamp()
+    if st.button(L["cm_draw"], type="primary", key="cm_draw"):
+        with st.spinner(L["cm_drawing"]):
+            names = {k: [os.path.join(HERE, n) for n in files(pattern, folder)] for k, pattern, folder in (
+                ("clouds", "HS_H09_*_B13_*.DAT.bz2", "himawari"), ("era5", "era5_*.nc", "era5"),
+                ("jma", "anl_surf*.*", "jra3q"), ("wind", "ascat_*.nc", "ascat"))}
+            cy["pic"] = {"data": cyclone_map.read(cy["path"], t, names),
+                         "small": cyclone_map.read_small(cy["path"], t, names["era5"])}
+    pic = cy.get("pic")
+    if not pic or pic["data"]["t"] != t:         # nothing drawn yet for this pass
+        return
+    show = []
+    for box, name in zip(st.columns(len(cyclone_map.LAYERS)), cyclone_map.LAYERS):
+        there = name in pic["data"]["layers"]
+        if not there:
+            box.checkbox(L["cm_layers"][name], False, key=f"cm_off_{name}", disabled=True)
+        elif box.checkbox(L["cm_layers"][name], True, key=f"cm_on_{name}"):
+            show.append(name)
+    if pic.get("shown") != (show, _L):           # drawn again only after a change
+        pic["fig"] = cyclone_map.draw(pic["data"], show, L)
+        pic["png"], pic["shown"] = amsr3_map.png_bytes(pic["fig"], dpi=130), (show, _L)
+    st.columns([4, 1])[0].image(pic["png"], width="stretch")
+    st.caption(L["cm_note"])
+    if st.button(L["save"], key="cm_save"):
+        try:
+            used = amsr3_map.save_png(pic["fig"], paths.new(f"cyclone_{p['t']:%Y%m%d_%H%M}.png", "maps"))
+            st.success(L["saved"](os.path.relpath(used, HERE)))
+        except OSError as e:
+            _show_stop("write", f"{type(e).__name__}: {e}")
+    for item in pic["data"]["missing"]:
+        _layer_missing(*item)
+    _small_maps(pic, p)
+
+
+def _download_radius(p):
+    """Radius (km) of the circle for the Download tab: cyclone.AROUND_KM, or less so that it
+    does not cross the 180 meridian, which that tab cannot do."""
+    room = (180 - abs(p["lon"]) - 2 * amsr3_get.MARGIN) * amsr3_get.KM * math.cos(math.radians(p["lat"]))
+    return float(min(cyclone.AROUND_KM, room // 10 * 10))
+
+
+def _to_download(p):
+    """Open the Download tab with this pass alone in the list and a circle around the centre."""
+    day, lon, lat, r = p["t"].date(), round(p["lon"], 2), round(p["lat"], 2), _download_radius(p)
+    area = amsr3_get.Area(circle=(lon, lat, r))
+    try:
+        maps = pass_preview.pictures(area, [p])
+    except Exception:                    # shoreline file missing or damaged: the list still works
+        maps = None
+    passes = [p]
+    # smallest covered part: a little below the estimate, or the chosen pass could be skipped
+    cover = max(5, min(90, int((p["cover"] * 100 - 15) // 5 * 5)))
+    st.session_state.update({
+        "get_inst": p["inst"], "get_d0": day, "get_d1": day, "get_form": 1, "get_lon": lon,
+        "get_lat": lat, "get_r": r, "get_cover": cover, "_get_from_cyclone": passes,
+        "_get_found": ((p["inst"], day, day, area.text()), passes, maps),
+        "_get_n": st.session_state.get("_get_n", 0) + 1, "_tab_idx": _tab_labels.index(L["tab_get"])})
+
+
+with tab_cyclone:
+    st.caption(L["cy_help"])
+    c1, c2, c3, c4 = st.columns(4)
+    cy_lat = c1.number_input(L["cy_lat"], -90.0, 90.0, 56.0, step=0.5, format="%.2f", key="cy_lat")
+    cy_lon = c2.number_input(L["cy_lon"], -180.0, 360.0, 170.5, step=0.5, format="%.2f", key="cy_lon")
+    cy_day = c3.date_input(L["cy_day"], dt.date(2026, 11, 29), format="DD/MM/YYYY",
+                           min_value=FIRST_DATA, key="cy_day")
+    cy_time = c4.time_input(L["cy_time"], dt.time(14, 0), step=3600, key="cy_time")
+    if st.button(L["cy_follow"], type="primary", key="cy_btn"):
+        when = dt.datetime.combine(cy_day, cy_time)
+        lon = (cy_lon + 180) % 360 - 180
+        st.session_state.pop("_cyclone", None)
+        try:
+            with st.spinner(L["cy_running"]):
+                path = cyclone.follow([os.path.join(HERE, n) for n in files("era5_*.nc", "era5")],
+                                      cy_lat, lon, when)
+            st.session_state["_cyclone"] = {"path": path}
+        except cyclone.NoPath as e:
+            st.session_state["_cyclone"] = {"stop": e.kind, "at": (cy_lat, lon, when)}
+        except (OSError, KeyError, ValueError) as e:     # damaged or unexpected file
+            st.session_state["_cyclone"] = {"stop": "file", "detail": f"{type(e).__name__}: {e}"}
+    cy = st.session_state.get("_cyclone", {})
+    if cy.get("stop") == "no_data":
+        _need_pressure(*cy["at"])
+    elif cy.get("stop") == "no_centre":
+        st.warning(L["cy_no_centre"](cyclone.START_KM))
+    elif cy.get("stop"):
+        st.error(L["cy_file"])
+        with st.expander(L["get_details"], expanded=False):
+            st.code(cy["detail"], language=None)
+    elif cy:
+        path = cy["path"]
+        rows = path["rows"]
+        st.markdown(L["cy_found"](len(rows), path["km"]))
+        st.markdown("\n".join(f"- {L[side](cyclone.utc(r['t']).strftime('%d.%m.%Y %H:%M'), L['cy_why'][why])}"
+                              for side, r, why in (("cy_begin", rows[0], path["begin"]),
+                                                   ("cy_end", rows[-1], path["end"]))))
+        if path["bad"]:
+            st.warning(L["cy_bad"](", ".join(os.path.basename(n) for n in path["bad"])))
+        if cy.get("lang") != _L:        # drawn once per language
+            cy["png"], cy["lang"] = amsr3_map.png_bytes(cyclone.draw_path(path, L), dpi=130), _L
+        c1, c2 = st.columns([3, 2])
+        c1.image(cy["png"], width="stretch")
+        cols = L["cy_cols"]
+        c2.dataframe(pd.DataFrame({
+            cols["time"]: [f"{cyclone.utc(r['t']):%Y-%m-%d %H:%M}" for r in rows],
+            cols["lat"]: [f"{r['lat']:.2f}" for r in rows],
+            cols["lon"]: [f"{(r['lon'] + 180) % 360 - 180:.2f}" for r in rows],
+            cols["hpa"]: [f"{r['hpa']:.1f}" for r in rows],
+            cols["near"]: [L["cy_near"](*r["near"][:2]) if r["near"] else ""
+                           for r in rows]}), hide_index=True, width="stretch", height=640)
+        st.caption(L["cy_note"])
+
+        # passes over the moving centre: only after the path is accepted
+        st.markdown("---")
+        if not cy.get("accepted"):
+            st.caption(L["cy_accept_help"])
+            st.button(L["cy_accept"], type="primary", key="cy_accept", on_click=cy.update,
+                      kwargs={"accepted": True})
+        else:
+            st.markdown(f"#### {L['cy_pass_title']}")
+            st.caption(L["cy_pass_help"])
+            if st.button(L["get_search"], key="cy_pass_btn"):
+                for k in ("passes", "fail", "pic"):
+                    cy.pop(k, None)
+                before = coincidence.RECEIVED
+                with st.spinner(L["get_searching"]):
+                    try:
+                        passes, unknown = cyclone.find_passes(path)
+                        try:
+                            maps = [pass_preview.pictures(p["area"], [p])[0] for p in passes]
+                        except Exception:        # shoreline file missing or damaged: the list still works
+                            maps = None
+                        cy["passes"] = passes, unknown, maps, (coincidence.RECEIVED - before) / 1e6
+                        st.session_state["_cy_n"] = st.session_state.get("_cy_n", 0) + 1
+                    except SystemExit as e:      # get_json stops after its tries
+                        cy["fail"] = "catalogue", str(e)
+                    except Exception as e:       # not foreseen: still say what happened
+                        cy["fail"] = "other", f"{type(e).__name__}: {e}"
+            if "fail" in cy:
+                _show_stop(*cy["fail"])
+            if "passes" in cy:
+                passes, unknown, maps, mb = cy["passes"]
+                (st.markdown if passes else st.info)(L["cy_pass_found"](len(passes), mb))
+                if unknown:
+                    st.caption(L["cy_pass_unknown"](unknown))
+                if passes:
+                    st.caption(L["cy_pass_maps"](cyclone.AROUND_KM) if maps else L["get_no_maps"])
+                    cols = L["cy_pass_cols"](cyclone.AROUND_KM)
+                    note = L["val"].get("partial orbit: time estimate unreliable",
+                                        "partial orbit: time estimate unreliable")
+                    data = {"tick": _first_ticks("cy", len(passes)),
+                            "map": maps or [None] * len(passes),
+                            "time": [p["t"].strftime("%Y-%m-%d %H:%M") for p in passes],
+                            "inst": [p["inst"] for p in passes],
+                            "pass": [L["asc"] if p["dir"] == "A" else L["desc"] for p in passes],
+                            "hpa": [f"{p['hpa']:.1f}" for p in passes],
+                            "lat": [f"{p['lat']:.2f}" for p in passes],
+                            "lon": [f"{p['lon']:.2f}" for p in passes],
+                            "cover": [f"{p['cover'] * 100:.0f}" for p in passes]}
+                    if not all(p["full"] for p in passes):
+                        data["note"] = ["" if p["full"] else note for p in passes]
+                    buttons = st.container()     # filled below, when the ticks are known
+                    table = st.data_editor(pd.DataFrame(data), column_config={
+                        "tick": st.column_config.CheckboxColumn(cols["tick"]),
+                        "map": st.column_config.ImageColumn(cols["map"], width=140 if maps else None),
+                        **{k: st.column_config.TextColumn(cols[k]) for k in data if k not in ("tick", "map")}},
+                        disabled=[k for k in data if k != "tick"], hide_index=True, width="stretch",
+                        row_height=100 if maps else None,
+                        key=f"cy_ticks_{st.session_state['_cy_n']}")   # new search: all ticked again
+                    _tick_buttons(buttons, "cy", table["tick"])
+                    st.caption(L["cy_ticked"](int(table["tick"].sum()), len(passes)))
+                    ticked = [i for i, t in enumerate(table["tick"]) if t]
+                    if ticked:
+                        pick = st.selectbox(
+                            L["cy_pick"], ticked, key="cy_pick",
+                            format_func=lambda i: f"{data['time'][i]} UTC, {data['inst'][i]}, {data['pass'][i]}")
+                        r = _download_radius(passes[pick])
+                        st.button(L["cy_dl"], key="cy_dl", on_click=_to_download, args=(passes[pick],),
+                                  disabled=r < 100, help=L["cy_dl_help"])
+                        if r < cyclone.AROUND_KM:
+                            st.caption(L["cy_dl_180"](r if r >= 100 else 0))
+                        _cyclone_picture(cy, passes[pick])

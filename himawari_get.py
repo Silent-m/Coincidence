@@ -18,6 +18,7 @@ downloaded again and never replaced.
 import argparse
 import bz2
 import datetime as dt
+import http.client
 import os
 import sys
 import urllib.error
@@ -64,9 +65,13 @@ def free_name(path):
 def download(url, out, size):
     """Download to a .part file, check it, then give it its real name."""
     part = free_name(out + ".part")
-    with urllib.request.urlopen(url, timeout=60) as r, open(part, "xb") as f:
-        while block := r.read(1 << 16):
-            f.write(block)
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r, open(part, "xb") as f:
+            while block := r.read(1 << 16):
+                f.write(block)
+    except (OSError, http.client.HTTPException) as e:    # connection lost, disk full ...
+        kept = f"; the unfinished file is kept as {part}" if os.path.exists(part) else ""
+        raise OSError(f"{e}{kept}") from e
     if os.path.getsize(part) != size:
         raise OSError(f"the file is not complete; it is kept as {part}")
     try:

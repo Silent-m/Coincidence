@@ -27,8 +27,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import paths
-from amsr3_map import (CMAP, SHORE_COLOR, TEXT, draw_track, read_shore, read_track,
-                       save_png, track_label)
+from amsr3_map import (CMAP, SHORE_COLOR, TEXT, area_name, draw_track, read_track,
+                       save_png, shoreline, track_label)
 
 SWATH = "S1"  # low-frequency swath: 10.65V 10.65H 18.7V 18.7H 23.8V 36.64V 36.64H 89V 89H
 NCHAN = 9
@@ -39,7 +39,7 @@ SETS = {
 }
 POLS = ["V", "H"]
 NO_CHANNEL = {"en": "GMI has no H channel at this frequency",
-              "ru": "У GMI нет канала H на этой частоте"}
+              "ru": "На этой частоте у GMI нет канала H"}
 
 
 def need(f, name):
@@ -97,9 +97,7 @@ def draw_map(nc, shore_path, track_path, box, lang="en", channels=None):
             print(f"Scans with a quality warning in the file: {n} (kept)")
     lat, lon = lat[rows, cols], lon[rows, cols]
 
-    shore = read_shore(shore_path) if os.path.exists(shore_path) else None
-    if shore is None:
-        print(f"Shoreline file {shore_path} not found - map drawn without it")
+    shore = shoreline(shore_path, box, T)
     track = None
     if track_path.lower() != "none":
         if os.path.exists(track_path):
@@ -130,7 +128,7 @@ def draw_map(nc, shore_path, track_path, box, lang="en", channels=None):
                                 vmin=vmin, vmax=vmax)
             fig.colorbar(im, ax=ax, shrink=0.85, label=T["cbar"])
             if shore is not None:
-                ax.plot(*shore, color=SHORE_COLOR, lw=1.0, label=T["shore"])
+                ax.plot(*shore[:2], color=SHORE_COLOR, lw=1.0, label=shore[2])
             if track is not None:
                 draw_track(ax, track, track_label(track_path, T))
             ax.set_xlim(W, E)
@@ -147,7 +145,7 @@ def draw_map(nc, shore_path, track_path, box, lang="en", channels=None):
         fig.legend(handles, labels, loc="lower center", ncol=2, markerscale=6, frameon=False,
                    bbox_to_anchor=(0.5, -0.04))
     when_txt = when.strftime("%Y-%m-%d %H:%M UTC") if when else os.path.basename(nc)
-    fig.suptitle(f"GMI L1B, {when_txt} ({T['dir'][ad]}) - {T['area']}\n{T['note']}")
+    fig.suptitle(f"GMI L1B, {when_txt} ({T['dir'][ad]}) - {area_name(box, lang)}\n{T['note']}")
 
     tag = "" if channels == SETS["23-36"] else "_" + "-".join(f"{float(fr):g}" for fr, _ in channels)
     out = f"gmi_{when.strftime('%Y%m%d_%H%M')}_{ad}{tag}.png" if when else f"gmi_map{tag}.png"

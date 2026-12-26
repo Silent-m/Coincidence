@@ -761,6 +761,19 @@ def find_block(f, area):
         return rs, cs, lat[rows[0]:rows[-1] + 1, cs], lon[rows[0]:rows[-1] + 1, cs]
 
 
+def estimate_mb(inst, chans, area):
+    """Rough traffic for one pass, MB. From sizes measured on AMSR2 and GMI files and on one small
+    area (280 km high, AMSR3 and GMI); for larger areas not measured."""
+    km = (area.bbox[3] - area.bbox[2] + 2 * MARGIN) * KM
+    n, large = len(chans), km > 600                  # large: more scans are read to find the area
+    if inst["name"] == "AMSR2":                      # whole channels, positions in 4 pieces
+        n89 = sum(c.startswith("89") for c in chans)
+        return 1.6 * (n - n89) + 3.2 * n89 + 1.65 * (3 if large else 2) * (2 if "89.0B" in chans else 1)
+    if inst["name"] == "GMI":                        # all channels together, pieces of 129 scans
+        return 0.95 * (2 if large else 1) + 1.8 * (1 + km / 1300)
+    return 0.3 * (5.5 if large else 1) + 0.33 * n * (km / 7.7 + 50) / 90
+
+
 def free_stem(stem, endings):
     """stem, or stem_2, stem_3 ... so that no output file of the pass exists yet
     (finished or unfinished)."""

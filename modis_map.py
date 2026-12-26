@@ -34,7 +34,7 @@ import numpy as np
 from pyhdf.SD import SD, SDC
 
 import paths
-from amsr3_map import TEXT as MAP_TEXT, read_shore, read_track, save_png, track_label
+from amsr3_map import TEXT as MAP_TEXT, area_name, read_track, save_png, shoreline, track_label
 
 NODATA_COLOR = "#dee2e6"
 SHORE_COLOR = "black"
@@ -70,25 +70,25 @@ TEXT = {
         "k": "K", "kgm2": "kg/m²",
         "nodata": "No value (cloud, or not produced)",
         "night": "night", "day": "day",
-        "title": "{sat} {inst}, {t} UTC ({dn}) - Kara-Bogaz-Gol",
+        "title": "{sat} {inst}, {t} UTC ({dn}) - {area}",
         "note": "The three temperature maps share one colour scale",
         "note2": "The two temperature maps share one colour scale",
         "missing": "file not given",
     },
     "ru": {
-        "lst": "Температура суши ({p}, {res}{q})",
-        "q_all": ", лучшее + номинальное качество", "q_best": ", только лучшее качество",
-        "sst": "Температура воды (L2P, {kind}, {res}, качество ≥ {q})",
+        "lst": "Температура поверхности суши ({p}, {res}{q})",
+        "q_all": ", лучшее и номинальное качество", "q_best": ", только лучшее качество",
+        "sst": "Температура поверхности воды (L2P, {kind}, {res}, качество ≥ {q})",
         "skin_w": "скин-слой", "subskin_w": "под скин-слоем", "km1": "1 км", "m750": "750 м",
         "pwv": "Влагосодержание атмосферы ({p}: модель MERRA-2, не измерение)",
-        "view": "Угол визирования ({p}; 0° = в надир)",
+        "view": "Угол визирования ({p}; 0° — надир)",
         "deg": "°",
         "skin": "Температура поверхности ({p}, 5 км)",
         "wv": "Влагосодержание атмосферы ({p}, 5 км)",
         "k": "К", "kgm2": "кг/м²",
-        "nodata": "Нет значения (облака или не рассчитано)",
+        "nodata": "Нет данных (облачность или нет расчёта)",
         "night": "ночь", "day": "день",
-        "title": "{sat} {inst}, {t} UTC ({dn}) - Кара-Богаз-Гол",
+        "title": "{sat} {inst}, {t} UTC ({dn}) — {area}",
         "note": "Единая цветовая шкала для трёх карт температуры",
         "note2": "Единая цветовая шкала для двух карт температуры",
         "missing": "файл не задан",
@@ -410,7 +410,7 @@ def draw_map(lst_path, sst_path, wv_path, shore_path, track_path, box, min_ql=4,
             print(f"{key}: no value on the map")
     tmin, tmax = (np.percentile(np.concatenate(temps), [1, 99]) if temps else (None, None))
 
-    shore = read_shore(shore_path) if os.path.exists(shore_path) else None
+    shore = shoreline(shore_path, box, MT)
     track = read_track(track_path) if track_path.lower() != "none" and os.path.exists(track_path) else None
 
     fig, axes = plt.subplots(2, 2, figsize=(11, 9.5), constrained_layout=True)
@@ -427,7 +427,7 @@ def draw_map(lst_path, sst_path, wv_path, shore_path, track_path, box, min_ql=4,
         else:
             ax.text(0.5, 0.5, T["missing"], transform=ax.transAxes, ha="center")
         if shore is not None:
-            ax.plot(*shore, color=SHORE_COLOR, lw=1.0, label=MT["shore"])
+            ax.plot(*shore[:2], color=SHORE_COLOR, lw=1.0, label=shore[2])
         if track is not None:
             ax.plot(*track, ".", color=TRACK_COLOR, ms=1.0, label=track_label(track_path, MT))
         ax.set_xlim(W, E)
@@ -445,7 +445,8 @@ def draw_map(lst_path, sst_path, wv_path, shore_path, track_path, box, min_ql=4,
                bbox_to_anchor=(0.5, -0.04))
     dn = T["night"] if night else (T["day"] if night is not None else "")
     t_txt = when.strftime("%Y-%m-%d %H:%M") if when else ""
-    fig.suptitle(T["title"].format(sat=sat, inst=inst, t=t_txt, dn=dn) + "\n" + T["note2" if viirs else "note"])
+    fig.suptitle(T["title"].format(sat=sat, inst=inst, t=t_txt, dn=dn, area=area_name(box, lang))
+                 + "\n" + T["note2" if viirs else "note"])
     stem = f"{inst.lower()}_{sat.lower().replace('-', '') or 'map'}"
     out = f"{stem}_{when:%Y%m%d_%H%M}.png" if when else f"{stem}.png"
     return fig, out

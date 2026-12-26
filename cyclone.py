@@ -1,0 +1,357 @@
+"""Path of a cyclone centre in ERA5 sea level pressure and the satellite passes over it, for
+the Cyclone tab. Only the search for passes uses the internet (JAXA's catalogue, no data).
+
+Centre = grid point with the lowest pressure of its surroundings (0.25 degree grid, so the
+place moves in steps of up to about 25 km). Starting from the centre nearest to the given
+place, the path is followed hour by hour, forward and back. In each step the new centre is
+the one nearest to where the last movement leads, never farther than MAX_STEP km from the
+last one. If there is none, the path ends: it never jumps to another low.
+
+Input: the files of era5_get.py with pressure (variable msl), all in data/era5.
+
+Passes: AMSR2, AMSR3 and GMI. A pass counts if the centre, at its place at the time of the
+pass, lies inside the outline of the pass in the catalogue (for GMI uncertain by about 25 km).
+Up to EDGE_S before the first and after the last hour of the path the centre is taken at its
+place at that hour, so a path of one single hour can have passes too.
+"""
+
+import contextlib
+import datetime as dt
+import io
+import math
+import os
+
+import numpy as np
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+
+import coincidence
+import pass_preview
+from coincidence import R_EARTH
+
+HOUR = 3600
+START_KM = 500      # the first centre is looked for this far from the given place
+MAX_STEP = 200      # longest way of the centre in one hour, on the grid
+SAME_KM = 100       # lows closer than this are one centre (the deepest counts)
+NEAR_KM = 700       # another centre within this distance is reported ...
+NEAR_HPA = 2        # ... if it is this much deeper than the mean 150-250 km around it
+EDGE_S = 1800       # passes this long before the first or after the last hour of the path count too
+AROUND_KM = 500     # a pass: which part of this circle around the centre does it cover?
+TURN_S = 600        # GMI near 65 N or S: the ways north and south closer in time than this are one pass
+
+
+class NoPath(Exception):
+    """kind: "no_data" (no pressure for this place and hour) or "no_centre"."""
+
+    def __init__(self, kind):
+        super().__init__(kind)
+        self.kind = kind
+
+
+def distance(lat, lon, lats, lons):
+    """Distance in km from one point to one or many points."""
+    a, b = np.radians(lat), np.radians(lats)
+    h = (np.sin((b - a) / 2) ** 2
+         + np.cos(a) * np.cos(b) * np.sin(np.radians(np.asarray(lons) - lon) / 2) ** 2)
+    return 2 * R_EARTH * np.arcsin(np.sqrt(np.minimum(h, 1)))
+
+
+class Pressure:
+    """The pressure files, read one hour at a time. Use with "with". Another quantity of ERA5:
+    var is its name in the files, unit the number its values are divided by."""
+
+    def __init__(self, names, var="msl", unit=100):
+        import h5py
+        self.var, self.unit = var, unit
+        self.files, self.hours, self.bad = [], {}, []
+        for name in names:
+            try:
+                f = h5py.File(name, "r")
+            except OSError:                       # damaged or still being written
+                self.bad.append(name)
+                continue
+            if not all(k in f for k in (var, "valid_time", "latitude", "longitude")):
+                f.close()                         # an ERA5 file without this quantity
+                continue
+            self.files.append(f)
+            grid = f, f["latitude"][:].astype(float), f["longitude"][:].astype(float)
+            for i, t in enumerate(f["valid_time"][:]):
+                self.hours.setdefault(int(t), []).append((*grid, i))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        for f in self.files:
+            f.close()
+
+    def field(self, t, lat, lon):
+        """lats, lons, hPa (or the other quantity) at the hour t (seconds since 1970) from a
+        file that covers the point, or None."""
+        for f, lats, lons, i in self.hours.get(t, ()):
+            if lats.min() <= lat <= lats.max() and (lon - lons[0]) % 360 <= lons[-1] - lons[0]:
+                return lats, lons, f[self.var][i].astype(float) / self.unit
+        return None
+
+
+def centres(lats, lons, p):
+    """All centres of one hour, deepest first: [(lat, lon, hPa)]. The outer row of the
+    area cannot be judged and is left out."""
+    c, low = p[1:-1, 1:-1], np.ones((p.shape[0] - 2, p.shape[1] - 2), bool)
+    for i in (-1, 0, 1):
+        for j in (-1, 0, 1):
+            if i or j:
+                q = p[1 + i:p.shape[0] - 1 + i, 1 + j:p.shape[1] - 1 + j]
+                low &= (c < q) if (i, j) < (0, 0) else (c <= q)   # of two equal points one counts
+    out = []
+    for hpa, i, j in sorted((c[i, j], i + 1, j + 1) for i, j in zip(*np.nonzero(low))):
+        if not out or distance(lats[i], lons[j], *np.array(out).T[:2]).min() >= SAME_KM:
+            out.append((float(lats[i]), float(lons[j]), float(hpa)))
+    return out
+
+
+def other_near(field, found, here):
+    """Distance (km), pressure, lat and lon of the nearest other clear centre, or None."""
+    lats, lons, p = field
+    for km, (lat, lon, hpa) in sorted((distance(*here[:2], c[0], c[1]), c) for c in found if c != here):
+        if km > NEAR_KM:
+            return None
+        d = distance(lat, lon, lats[:, None], lons[None, :])
+        if p[(d > 150) & (d < 250)].mean() - hpa >= NEAR_HPA:
+            return float(km), hpa, lat, lon
+    return None
+
+
+def _walk(data, first, step):
+    """Follow the centre from the row `first`, hour by hour (step = +1 or -1).
+    Returns the new rows and why the path ends: "data", "edge" or "faded"."""
+    rows, last, move = [], first, (0.0, 0.0)
+    while True:
+        t = last["t"] + step * HOUR
+        if t not in data.hours:
+            return rows, "data"
+        field = data.field(t, last["lat"], last["lon"])
+        if field is None:
+            return rows, "edge"
+        found = centres(*field)
+        near = [c for c in found if distance(last["lat"], last["lon"], c[0], c[1]) <= MAX_STEP]
+        if not near:
+            lats, lons, _ = field
+            km = 111 * min(last["lat"] - lats.min(), lats.max() - last["lat"])
+            side = (last["lon"] - lons[0]) % 360
+            km = min(km, 111 * math.cos(math.radians(last["lat"])) * min(side, lons[-1] - lons[0] - side))
+            return rows, "edge" if km < MAX_STEP else "faded"
+        goal = last["lat"] + move[0], last["lon"] + move[1]
+        here = min(near, key=lambda c: distance(*goal, c[0], c[1]))
+        move = here[0] - last["lat"], (here[1] - last["lon"] + 180) % 360 - 180
+        last = {"t": t, "lat": here[0], "lon": here[1], "hpa": here[2],
+                "near": other_near(field, found, here)}
+        rows.append(last)
+
+
+def follow(names, lat, lon, when):
+    """Path of the centre nearest to lat, lon at the hour nearest to `when` (UTC).
+    Returns {"rows": in order of time, "start": index of the first centre, "km": its distance
+    from the given place, "begin", "end": why the path ends there, "bad": unreadable files}."""
+    t = round(when.replace(tzinfo=dt.timezone.utc).timestamp() / HOUR) * HOUR
+    with Pressure(names) as data:
+        field = data.field(t, lat, lon)
+        if field is None:
+            raise NoPath("no_data")
+        found = centres(*field)
+        km, here = min(((float(distance(lat, lon, c[0], c[1])), c) for c in found),
+                       default=(math.inf, None))
+        if km > START_KM:
+            raise NoPath("no_centre")
+        first = {"t": t, "lat": here[0], "lon": here[1], "hpa": here[2],
+                 "near": other_near(field, found, here)}
+        before, begin = _walk(data, first, -1)
+        after, end = _walk(data, first, 1)
+        return {"rows": before[::-1] + [first] + after, "start": len(before), "km": km,
+                "begin": begin, "end": end, "bad": data.bad}
+
+
+def utc(t):
+    return dt.datetime.fromtimestamp(t, dt.timezone.utc)
+
+
+def at(path, t):
+    """The centre at the time t (s), between the hours of the path: {"lat", "lon", "hpa", "other"}.
+    other: (lat, lon, hPa) of the second centre, or None."""
+    rows = path["rows"]
+    ts = [r["t"] for r in rows]
+    lons = np.degrees(np.unwrap(np.radians([r["lon"] for r in rows])))
+    lon = float(np.interp(t, ts, lons))
+    k = min(max(int(np.searchsorted(ts, t, "right")) - 1, 0), len(rows) - 1)
+    a, b = rows[k]["near"], rows[min(k + 1, len(rows) - 1)]["near"]
+    w = min(max((t - ts[k]) / HOUR, 0), 1)
+    if a and b and distance(*a[2:], *b[2:]) <= MAX_STEP:         # the same second centre in both hours
+        turn = (b[3] - a[3] + 180) % 360 - 180
+        other = a[2] + w * (b[2] - a[2]), a[3] + w * turn, a[1] + w * (b[1] - a[1])
+    else:
+        c = b if w > 0.5 else a
+        other = (c[2], c[3], c[1]) if c else None
+    return {"lat": float(np.interp(t, ts, [r["lat"] for r in rows])), "lon": (lon + 180) % 360 - 180,
+            "hpa": float(np.interp(t, ts, [r["hpa"] for r in rows])), "other": other}
+
+
+def _boxes(rows):
+    """Box(es) around the path and AROUND_KM on each side; two if it crosses the 180 meridian."""
+    lat = np.array([r["lat"] for r in rows])
+    lon = np.degrees(np.unwrap(np.radians([r["lon"] for r in rows])))
+    d = AROUND_KM / coincidence.KM
+    south, north = max(lat.min() - d, -90), min(lat.max() + d, 90)
+    d /= max(math.cos(math.radians(max(abs(south), abs(north)))), 0.01)
+    west, east = lon.min() - d, lon.max() + d
+    if east - west >= 360:
+        parts = [(-180, 180)]
+    else:
+        west, east = (west + 180) % 360 - 180, (west + 180) % 360 - 180 + east - west
+        parts = [(west, east)] if east <= 180 else [(west, 180), (-180, east - 360)]
+    return [coincidence.Area(box=(float(w), float(e), float(south), float(north))) for w, e in parts]
+
+
+def _covered(outline, grid):
+    """For each test point: is it inside one of the parts of the outline? None: no usable outline."""
+    flags = [f for f in (coincidence.inside_flags(rings, grid) for rings in outline) if f]
+    return [any(f) for f in zip(*flags)] if flags else None
+
+
+def find_passes(path):
+    """Passes of AMSR2, AMSR3 and GMI over the moving centre, in time order, and the number of
+    files without a usable outline. Stops (SystemExit) if JAXA's catalogue fails."""
+    import gmi_search                             # slow to start: only loaded for the search
+    rows = path["rows"]
+    ts = np.array([r["t"] for r in rows], float)
+    lats, hpas = np.array([r["lat"] for r in rows]), np.array([r["hpa"] for r in rows])
+    lons = np.degrees(np.unwrap(np.radians([r["lon"] for r in rows])))
+    first, last = utc(rows[0]["t"] - EDGE_S), utc(rows[-1]["t"] + EDGE_S)
+    out, unknown = [], 0
+
+    def meet(clock):
+        """Time (s) at which the satellite reaches the latitude of the moving centre.
+        clock: latitude -> time of the pass there. None: more than EDGE_S outside the path."""
+        lat = lats[len(lats) // 2]
+        for _ in range(5):                        # the satellite is far faster than the centre
+            t = clock(lat).timestamp()
+            lat = float(np.interp(t, ts, lats))
+        return t if ts[0] - EDGE_S <= t <= ts[-1] + EDGE_S else None
+
+    def place(t):
+        lon = float(np.interp(t, ts, lons))
+        return (lon + 180) % 360 - 180, float(np.interp(t, ts, lats))
+
+    def add(inst, t, p, outline, full):
+        """Keep the pass p (id, dir, url, begin, end as for the Download tab) if the centre is
+        inside. False: not kept; None: no usable outline."""
+        centre = place(t)
+        inside = _covered(outline, (centre, [(0.0, 0.0)]))
+        if not inside or not inside[0]:
+            return inside and False
+        area = coincidence.Area(circle=(centre[0], max(-85, min(85, centre[1])), AROUND_KM))
+        flags = _covered(outline, coincidence.make_grid(area))
+        out.append({**p, "t": utc(t), "inst": inst, "outline": outline,
+                    "lat": centre[1], "lon": centre[0], "hpa": float(np.interp(t, ts, hpas)),
+                    "cover": sum(flags) / len(flags), "full": full, "area": area})
+        return True
+
+    boxes = _boxes(rows)
+    with contextlib.redirect_stdout(io.StringIO()):
+        for inst, dataset in (("AMSR2", coincidence.AMSR2_ID["L1B"]),
+                              ("AMSR3", coincidence.AMSR3_ID["L1B"])):
+            feats = []
+            for b in boxes:
+                feats += coincidence.search(dataset, b.bbox, first, last, inst, coincidence.SEARCH_MARGIN)
+            for p in coincidence.to_passes(feats, inst, float(lats.mean())):
+                t = meet(lambda lat: coincidence.overpass_time(p["begin"], p["end"], p["dir"], lat,
+                                                               coincidence.INCLINATION[inst]))
+                if t is not None and add(inst, t, p, p["outline"], p["full"]) is None:
+                    unknown += 1
+
+        files, skipped = {}, [0]
+        for b in boxes:
+            found, n = gmi_search.jaxa_files(b, first.date(), last.date())
+            files.update({f[2]: f for f in found})
+            skipped.append(n)
+        unknown += max(skipped)                   # across the 180 meridian both boxes give the same files
+    for begin, end, name, _, _, rings in files.values():
+        if not rings:
+            unknown += 1
+            continue
+        full = gmi_search.ORBIT_MIN[0] <= (end - begin).total_seconds() / 60 <= gmi_search.ORBIT_MIN[1]
+        t = {up: meet(lambda lat: gmi_search.gmi_time(begin, end, lat, up)) for up in (True, False)}
+        turn = None not in t.values() and t[False] - t[True] < TURN_S
+        for up in (True, False):
+            if t[up] is None:
+                continue
+            here = coincidence.Area(circle=(*place(t[up]), 1))
+            outline = [[r] for way in ((True, False) if turn else (up,))
+                       for r in gmi_search.half_near(rings, here, way)]
+            p = {"id": os.path.splitext(name)[0], "url": name, "dir": "A" if up else "D",
+                 "begin": begin, "end": end}
+            if add("GMI", t[up], p, outline, full):
+                break                             # one orbit passes the centre once
+    return sorted(out, key=lambda p: p["t"]), unknown
+
+
+def base_map(ax, mid, middle, half, label=None):
+    """Degree lines and shoreline on a flat map around the place mid (lon, lat). The map shows
+    `half` km on each side of the point `middle` (x, y in km). The shoreline is the last line drawn."""
+    x0, y0 = middle
+    ax.set(xlim=(x0 - half, x0 + half), ylim=(y0 - half, y0 + half), aspect="equal", xticks=[], yticks=[])
+    # degree lines with their numbers at the lower and left side
+    for d in range(-85, 86, 5):
+        gx, gy = pass_preview.flat(np.linspace(mid[0] - 80, mid[0] + 80, 321), np.full(321, float(d)), mid)
+        ax.plot(gx, gy, color="0.85", lw=0.7, zorder=1)
+        k = np.argmin(abs(gx - (x0 - half)))
+        if abs(gy[k] - y0) < half:
+            ax.annotate(f"{abs(d)}°{'N' if d > 0 else 'S' if d else ''}", (0, gy[k]), (-4, 0), ha="right",
+                        va="center", xycoords=("axes fraction", "data"), textcoords="offset points")
+    for d in range(int(mid[0] // 10) * 10 - 80, int(mid[0] // 10) * 10 + 90, 10):
+        gx, gy = pass_preview.flat(np.full(341, float(d)), np.linspace(-85, 85, 341), mid)
+        ax.plot(gx, gy, color="0.85", lw=0.7, zorder=1)
+        k, e = np.argmin(abs(gy - (y0 - half))), (d + 180) % 360 - 180
+        if abs(gx[k] - x0) < half:
+            ax.annotate(f"{abs(e)}°{'E' if 0 < e else 'W' if -180 < e < 0 else ''}", (gx[k], 0), (0, -4),
+                        ha="center", va="top", xycoords=("data", "axes fraction"), textcoords="offset points")
+    with np.load(pass_preview.SHORELINE) as f:
+        slon, slat = f["lon"].astype(float), f["lat"].astype(float)
+    slon[slon == -32768] = np.nan
+    sx, sy = pass_preview.flat(slon / 100, slat / 100, mid)
+    sx[np.hypot(sx, sy) > 4 * half + 500] = np.nan               # the other side of the globe
+    ax.plot(sx, sy, color="#333333", lw=0.9, zorder=2, label=label)
+
+
+def draw_path(path, T):
+    """Map of the path with the shoreline. T: the texts (map_* keys). Returns the figure."""
+    rows = path["rows"]
+    lat, lon = np.array([r["lat"] for r in rows]), np.array([r["lon"] for r in rows])
+    lon = np.degrees(np.unwrap(np.radians(lon)))                  # across the 180 meridian
+    mid = float((lon.min() + lon.max()) / 2), float((lat.min() + lat.max()) / 2)
+    x, y = pass_preview.flat(lon, lat, mid)
+    half = max(np.ptp(x), np.ptp(y)) / 2 + 400
+    x0, y0 = (x.min() + x.max()) / 2, (y.min() + y.max()) / 2
+
+    fig = Figure(figsize=(9, 8.2), layout="constrained")
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot()
+    base_map(ax, mid, (x0, y0), half, T["cy_shore"])
+
+    ax.plot(x, y, "-", color="#C2185B", lw=1.6, zorder=3)
+    ax.plot(x, y, "o", color="#C2185B", ms=3.5, zorder=3, label=T["cy_hourly"])
+    s = path["start"]
+    ax.plot(x[s], y[s], "*", ms=17, mfc="#FF8F00", mec="black", zorder=5, label=T["cy_start"])
+    low = int(np.argmin([r["hpa"] for r in rows]))
+    ax.plot(x[low], y[low], "s", ms=11, mfc="none", mec="black", mew=1.6, zorder=5, label=T["cy_lowest"])
+    marks = [0, len(rows) - 1] + [k for k, r in enumerate(rows) if utc(r["t"]).hour % 6 == 0]
+    placed = []                                                   # labels only where there is room
+    for k in marks:
+        if any(math.hypot(x[k] - a, y[k] - b) < half / 7 for a, b in placed):
+            continue
+        placed.append((x[k], y[k]))
+        ax.plot(x[k], y[k], "o", ms=7, mfc="white", mec="#C2185B", mew=1.6, zorder=4)
+        ax.annotate(f"{utc(rows[k]['t']):%d.%m %H:%M}\n{rows[k]['hpa']:.0f} {T['cy_hpa']}", (x[k], y[k]),
+                    (12, 0), textcoords="offset points", va="center", fontsize=9, zorder=6,
+                    bbox=dict(fc="white", ec="none", alpha=0.75, pad=1))
+    ax.legend(loc="upper left", fontsize=9)
+    return fig

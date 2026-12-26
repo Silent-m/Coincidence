@@ -3,6 +3,7 @@ Coincidence GUI — EN/RU interface text.
 Exports:
   _T          — {"en": {...}, "ru": {...}} dict of all UI strings
   _ru_plural  — Russian plural-form helper, used by several RU string lambdas
+  _h_min      — minutes as hours and minutes
 """
 
 _T = {
@@ -11,7 +12,8 @@ _T = {
   "subtitle":     ("Near-simultaneous satellite observations of one area: "
                    "AMSR2, AMSR3 and ICESat-2."),
   "folder":       lambda p: f"Project folder: `{p}`",
-  "offline":      ("Only the pair search, the GMI search and the Download tab use the internet. "
+  "offline":      ("Only the pair search, the GMI search, the search for passes over a cyclone and the "
+                   "Download tab use the internet. "
                    "The rest only shows files already in the folder."),
   "adv":          "⚙️ Advanced settings",
   "adv_gmi":      "Where to search for GMI passes",
@@ -147,7 +149,14 @@ _T = {
   "get_search":   "🔍 Search passes",
   "get_searching": "Asking the JAXA catalogue…",
   "get_found":    lambda n: f"Passes found: {n}. Times are estimates.",
+  "tick_all":     "Select all",
+  "tick_none":    "Deselect all",
   "get_ticked":   lambda n, m: f"Ticked: {n} of {m}. Only the ticked passes are downloaded.",
+  "get_mb":       lambda mb, top: (f"Expected traffic: roughly {mb:.0f} MB in all (an estimate). A pass that needs "
+                                   f"more than {top} MB is stopped."),
+  "get_from_cy":  lambda inst, t: (f"Filled in from the Cyclone tab: {inst}, {t} UTC. Choose the channels, check "
+                                   "the user name and the key file, then click \"Download the area\". "
+                                   "There is no need to search again."),
   "get_none":     "No pass found.",
   "get_research": "The settings changed. Click \"Search passes\" again.",
   "get_need":     "Enter the user name and the key file, choose at least one channel and tick at least one pass.",
@@ -231,6 +240,15 @@ _T = {
       "folder results\\maps. With a track, a depth picture follows under the map: "
       "photon density and ATL13 depths (red dots), or the ATL13 depths alone if the "
       "track has no photons file; its button downloads it as a PNG.\n\n"
+      "**🌀 Cyclone.** Give the place and time (UTC) of a past cyclone and click \"Follow\": "
+      "a map and a table show the path of its centre in the ERA5 pressure. If the "
+      "pressure is not in the folder, the tab says what to download and its size. When you "
+      "have accepted the path, \"Find passes\" lists the passes of AMSR2, AMSR3 and GMI over "
+      "the moving centre; untick the ones you do not need. \"Open in the Download tab\" takes "
+      "one pass there, with a circle around the centre already filled in. \"Draw the picture\" "
+      "makes a map for the time of the chosen pass: clouds, pressure lines, wind and centres; "
+      "each layer can be hidden. Under it are four small maps from ERA5: water vapour, cloud "
+      "water, precipitation in one hour and in 24 hours.\n\n"
       "**Files.** Data are kept in the folder data, results in the folder results "
       "(one subfolder per kind, e.g. results\\maps); files left at the top of the "
       "project folder are found too. The program never changes or replaces a file; "
@@ -239,6 +257,113 @@ _T = {
   "btn_exit":     "⏹  Exit",
   "exit_help":    "Close the program",
   "shutting":     "The program is stopped. You can close this tab.",
+  # cyclone
+  "tab_cyclone":  "🌀 Cyclone",
+  "cy_help":      ("Give one place and time (UTC) near the centre of a past cyclone. The program "
+                   "finds the nearest centre in the ERA5 sea level pressure and follows it hour by "
+                   "hour, forward and back. The path is made only from files already in data\\era5."),
+  "cy_lat":       "Latitude, ° (south: minus)",
+  "cy_lon":       "Longitude, ° (west: minus)",
+  "cy_day":       "Day",
+  "cy_time":      "Time, UTC",
+  "cy_follow":    "🌀 Follow",
+  "cy_running":   "Following the centre…",
+  "cy_need":      lambda mb: (f"No ERA5 pressure in data\\era5 for this place and time. Needed: about "
+                              f"{mb:.0f} MB (pressure and wind). Run this command in the project "
+                              "folder, then click \"Follow\" again:"),
+  "cy_no_centre": lambda km: f"No low pressure centre within {km} km of this place at this time.",
+  "cy_file":      "An ERA5 file could not be read.",
+  "cy_bad":       lambda names: f"Files that could not be opened were left out: {names}",
+  "cy_found":     lambda n, km: f"Path of the centre: {n} hours. The first centre is {km:.0f} km from the given place.",
+  "cy_begin":     lambda t, why: f"Begins {t} UTC: {why}.",
+  "cy_end":       lambda t, why: f"Ends {t} UTC: {why}.",
+  "cy_why":       {"data": "no pressure data beyond this hour",
+                   "edge": "the centre is at the edge of the downloaded area",
+                   "faded": "beyond this hour the low has no centre of its own"},
+  "cy_shore":     "Shoreline",
+  "cy_hourly":    "Centre, every hour",
+  "cy_start":     "Start (nearest to the given place)",
+  "cy_lowest":    "Lowest pressure",
+  "cy_hpa":       "hPa",
+  "cy_near":      lambda km, hpa: f"{km:.0f} km, {hpa:.1f} hPa",
+  "cy_cols":      {"time": "Time (UTC)", "lat": "Latitude", "lon": "Longitude",
+                   "hpa": "Pressure, hPa", "near": "Another centre near"},
+  "cy_note":      ("Centre = lowest pressure on the ERA5 grid (0.25°), so the place moves in steps of up to "
+                   "about 25 km. \"Another centre near\": a second clear low within 700 km; the path "
+                   "does not jump to it."),
+  "cy_accept":    "✔ Accept this path",
+  "cy_accept_help": ("Check the path. If it is right, accept it: then you can search for the satellite "
+                     "passes. If not, change the place or time and click \"Follow\" again."),
+  "cy_pass_title": "Satellite passes over the centre",
+  "cy_pass_help": ("Finds in JAXA's catalogue the passes of AMSR2, AMSR3 and GMI that had the centre of the "
+                   "cyclone inside their swath. The centre moves: its place at the time of each pass is "
+                   "used. Passes up to 30 minutes before the first or after the last hour of the path count "
+                   "too, with the centre at its place at that hour. "
+                   "Only the catalogue is asked: no data are downloaded, no account is needed."),
+  "cy_pass_found": lambda n, mb: (f"Passes found: {n}. The times are estimates, good to a few minutes. "
+                                  f"Received from the catalogue: {mb:.2f} MB."),
+  "cy_pass_unknown": lambda n: f"Files left out because the catalogue gives no usable time or outline: {n}.",
+  "cy_pass_maps": lambda km: (f"Map: blue is the swath, the red circle is {km} km around the centre, the dark "
+                              "line is the shoreline. Double-click a map to enlarge it. The edge of the "
+                              "swath is an estimate."),
+  "cy_pass_cols": lambda km: {
+      "tick": "Use", "map": "Map", "time": "Time over the centre (UTC)", "inst": "Instrument",
+      "pass": "Pass", "hpa": "Pressure, hPa", "lat": "Latitude, °", "lon": "Longitude, °",
+      "cover": f"Covered within {km} km, %", "note": "Note"},
+  "cy_ticked":    lambda n, m: f"Ticked: {n} of {m}.",
+  "cy_pick":      "Chosen pass (for the download and the picture)",
+  "cy_dl":        "⬇️ Open in the Download tab",
+  "cy_dl_help":   ("Opens the Download tab with this pass and a circle around the centre filled in. "
+                   "Nothing is downloaded yet."),
+  "cy_dl_180":    lambda r: (f"The circle is reduced to {r:.0f} km: the Download tab cannot cross the 180° meridian."
+                             if r else "This pass cannot be downloaded here: the centre is too close to the 180° "
+                             "meridian, which the Download tab cannot cross."),
+  "cm_head":      "Picture of the cyclone",
+  "cm_help":      ("Clouds, pressure lines, wind and centres on one map, for the time of the chosen pass. "
+                   "Only files already in the folder data are used."),
+  "cm_draw":      "🌀 Draw the picture",
+  "cm_drawing":   "Reading the files and drawing…",
+  "cm_layers":    {"clouds": "Clouds", "era5": "ERA5 lines", "jma": "JMA lines", "wind": "Wind",
+                   "centres": "Centres"},
+  "cm_title":     lambda t: f"Cyclone, {t} UTC",
+  "cm_when":      lambda t, m: f"{t:%d.%m %H:%M} UTC" + (
+                      f" ({_h_min(abs(m), 'h', 'min')} {'later' if m > 0 else 'earlier'})" if m else ""),
+  "cm_clouds":    "Cloud temperature, K (Himawari-9)",
+  "cm_era5":      "ERA5 pressure, every 4 hPa",
+  "cm_jma":       "JMA pressure (JRA-3Q), every 4 hPa",
+  "cm_wind":      "ASCAT wind (full barb 5 m/s, flag 25 m/s)",
+  "cm_main":      "Main centre",
+  "cm_second":    "Second centre",
+  "cm_moved":     "Main centre at the time of the wind",
+  "cm_note":      ("The time of each layer is written on the picture, with its difference from the time of the pass. "
+                   "ERA5 is calculated for the time of the pass from the two nearest hours; JMA is given every "
+                   "6 hours. Pressure lines end where the downloaded area ends. High clouds near 57° N are drawn "
+                   "about 20 km too far from the satellite."),
+  "cm_no_clouds": lambda part, mb: (("A part of the cloud image is missing." if part else
+                                     "No Himawari-9 image within 30 minutes of the pass.")
+                                    + f" Needed: about {mb} MB. Run this command in the project folder, "
+                                    "then draw the picture again:"),
+  "cm_no_era5":   "No ERA5 pressure for this time in data\\era5.",
+  "cm_no_jma":    ("No JMA pressure (JRA-3Q) within 3 hours of the pass. Needed: about 0.5 MB. Download this "
+                   "file, put it into data\\jra3q without changing its name, and draw the picture again:"),
+  "cm_no_wind":   ("No ASCAT wind near the centre within 6 hours of the pass. ascat_get.py downloads it (about "
+                   "0.5 MB per pass) but needs the time of the ASCAT pass; the program cannot find that time yet."),
+  "cm_unseen":    "No clouds: Himawari-9 does not see this place.",
+  "cm_library":   ("The JMA pressure cannot be read: the Python library eccodes is missing or does not start. "
+                   "This command installs it (about 8 MB); then restart the program:"),
+  "cm_bad":       lambda name: f"This layer is left out, its file could not be read: {name}.",
+  "cm_small":     "Water vapour, cloud water and precipitation (ERA5)",
+  "cm_maps":      {"vapour": "Total water vapour", "cloud": "Cloud liquid water",
+                   "rain": "Precipitation in 1 hour", "rain24": "Precipitation in 24 hours"},
+  "cm_units":     {"vapour": "kg/m²", "cloud": "kg/m²", "rain": "mm", "rain24": "mm"},
+  "cm_span":      lambda a, b: f"{a:%d.%m %H:%M} – {b:%d.%m %H:%M} UTC",
+  "cm_small_note": ("ERA5 is a model, not a measurement. Water vapour and cloud water are shown for the full hour "
+                    "nearest to the pass; precipitation (rain and snow) for the hour with the pass and for the "
+                    "24 hours up to the last full hour before it. The centres are shown at the time of the pass. "
+                    "White: less than the first step of the scale. Grey: outside the downloaded area."),
+  "cm_no_small":  lambda maps, mb: (f"No ERA5 data for: {', '.join(maps)}. Needed: about {mb:.1f} MB. Run this in the "
+                                    "project folder, then draw the picture again. Copernicus can take several "
+                                    "hours to prepare a file:"),
   # column names
   "cols": {
     "date_utc": "Date (UTC)", "pass": "Pass", "amsr2_utc": "AMSR2 (UTC)",
@@ -261,259 +386,405 @@ _T = {
 },
 "ru": {
   "title":        "🛰️ Coincidence",
-  "subtitle":     ("Близкие по времени спутниковые наблюдения одного района: "
+  "subtitle":     ("Поиск близких по времени спутниковых наблюдений одного района: "
                    "AMSR2, AMSR3 и ICESat-2."),
   "folder":       lambda p: f"Папка проекта: `{p}`",
-  "offline":      ("Интернет используют только поиск пар, поиск пролётов GMI и вкладка "
-                   "«Загрузка». Остальное только показывает файлы из папки."),
+  "offline":      ("К интернету обращаются только поиск пар, поиск пролётов GMI, поиск "
+                   "пролётов над циклоном и вкладка «Загрузка». Всё остальное работает с файлами, "
+                   "которые уже есть в папке."),
   "adv":          "⚙️ Дополнительные настройки",
-  "adv_gmi":      "Где искать пролёты GMI",
-  "adv_gmi_help": ("Обычный выбор — JAXA. В каталоге NASA те же пролёты; он пригодится, если "
-                   "JAXA не отвечает. Покрытая часть района может отличаться, потому что "
-                   "каталоги по-разному рисуют контур пролёта."),
+  "adv_gmi":      "Каталог для поиска пролётов GMI",
+  "adv_gmi_help": ("Обычно используется каталог JAXA. В каталоге NASA те же пролёты: выберите его, "
+                   "если JAXA не отвечает. Доля покрытия района может немного отличаться, потому что "
+                   "границы полосы обзора в этих каталогах заданы по-разному."),
   "tab_pairs":    "📡 Пары AMSR2 / AMSR3",
   "tab_ice":      "🔦 Пролёты ICESat-2",
   "tab_gmi":      "🌧️ Пролёты GMI",
   "tab_map":      "🗺️ Карта",
   "tab_get":      "⬇️ Загрузка",
-  "csv_fail":     lambda n: f"Файл `{n}` не удалось прочитать как таблицу результатов.",
-  "file":         "Файл результатов",
-  "no_files":     lambda pat: f"В папке нет файла `{pat}`.",
-  "not_local":    ("Остановлено для безопасности: интерфейс запущен так, что его могут открыть другие "
-                   "компьютеры сети. Запустите start_coincidence.pyw или start_coincidence.bat."),
+  "csv_fail":     lambda n: f"Не удалось прочитать таблицу результатов из файла `{n}`.",
+  "file":         "Файл с результатами",
+  "no_files":     lambda pat: f"В папке проекта нет файлов вида `{pat}`.",
+  "not_local":    ("Работа остановлена в целях безопасности: программа запущена так, что её могут "
+                   "открыть с других компьютеров сети. Запустите её с помощью start_coincidence.pyw "
+                   "или start_coincidence.bat."),
   # pairs
-  "pairs_help":   ("Каждая строка — один пролёт AMSR2 и один пролёт AMSR3 над районом "
-                   "в одном направлении (день или ночь). Разница = время AMSR3 минус время AMSR2."),
+  "pairs_help":   ("В каждой строке — пролёт AMSR2 и пролёт AMSR3 над районом в одном направлении "
+                   "(оба дневные или оба ночные). Разница во времени — это время AMSR3 минус время AMSR2."),
   "ps_title":     "🔍 Новый поиск пар",
-  "ps_help":      ("Запрашивает в каталоге JAXA пролёты AMSR2 и AMSR3 (L1B) над районом в "
-                   "выбранные дни и составляет пары (одно направление, не больше 100 мин). "
-                   "Результат записывается в новый файл. Покрытая часть — часть района внутри "
-                   "контура пролёта из каталога (грубо); точная часть видна только по данным "
-                   "(вкладка «Загрузка»). Вход в учётную запись не нужен."),
-  "ps_cover":     "Наименьшая часть района внутри каждого пролёта (AMSR2 и AMSR3), %",
+  "ps_help":      ("Программа находит в каталоге JAXA пролёты AMSR2 и AMSR3 (данные L1B) над районом "
+                   "за выбранные дни и объединяет их в пары: направление одно и то же, разница во "
+                   "времени не больше 100 минут. Результат сохраняется в новый файл. Покрытие района "
+                   "оценивается приближённо, по границам полосы обзора из каталога; точное значение "
+                   "можно узнать только по самим данным (вкладка «Загрузка»). Учётная запись не нужна."),
+  "ps_cover":     "Минимальное покрытие района каждым пролётом (AMSR2 и AMSR3), %",
   "ps_search":    "🔍 Найти пары",
-  "ps_running":   "Запрос к каталогу JAXA (по запросу на месяц и прибор)…",
-  "ps_saved":     lambda name, n: (f"Найдено пар: {n}. Сохранено как `{name}` "
-                                   "(существующий файл никогда не заменяется)."),
+  "ps_running":   "Идёт поиск в каталоге JAXA (отдельный запрос на каждый месяц и прибор)…",
+  "ps_saved":     lambda name, n: (f"Найдено пар: {n}. Результат сохранён в файл `{name}` "
+                                   "(существующие файлы не перезаписываются)."),
   "ps_area":      lambda t: f"Район: {t}",
-  "gap":          "Разница во времени между AMSR2 и AMSR3, мин (по модулю)",
+  "gap":          "Разница во времени между AMSR2 и AMSR3 (без учёта знака), мин",
   "pass":         "Пролёт",
   "pass_all":     "Все",
-  "pass_day":     "День (восходящий)",
-  "pass_night":   "Ночь (нисходящий)",
+  "pass_day":     "Дневной (восходящий)",
+  "pass_night":   "Ночной (нисходящий)",
   "n_pairs":      lambda n, total: (f"Показано {n} из {total} "
                                     f"{_ru_plural(total, 'пары', 'пар', 'пар')}"),
   # icesat-2
-  "ice_help":     ("Каждая строка — один пролёт ICESat-2 над точкой и ближайшая пара "
-                   "AMSR2/AMSR3. Строки «прогноз» рассчитаны по периоду повторения орбит."),
-  "only_obs":     "Только наблюдённые пролёты",
+  "ice_help":     ("В каждой строке — пролёт ICESat-2 над заданной точкой и ближайшая к нему по времени "
+                   "пара AMSR2/AMSR3. Строки со статусом «прогноз» рассчитаны по периоду "
+                   "повторения орбиты."),
+  "only_obs":     "Только состоявшиеся пролёты",
   "n_cross":      lambda n, total: (f"Показано {n} из {total} "
                                     f"{_ru_plural(total, 'пролёта', 'пролётов', 'пролётов')}"),
-  "observed":     "наблюдение",
+  "observed":     "состоялся",
   "predicted":    "прогноз",
   # gmi
-  "gmi_help":     ("Каждая строка — один пролёт GMI (спутник GPM) над районом. GMI проходит "
-                   "каждый день в другой час. Время — оценка (около 1–2 мин)."),
+  "gmi_help":     ("В каждой строке — один пролёт GMI (спутник GPM) над районом. Время пролёта "
+                   "меняется день ото дня. Оно указано приближённо, с точностью 1–2 минуты."),
   "gs_title":     "🔍 Новый поиск пролётов GMI",
   "gs_help":      lambda src: (
-      f"Запрашивает в каталоге {src} пролёты GMI (L1B) над районом в выбранные дни. "
-      "Результат записывается в новый файл; данные не загружаются, вход в учётную запись "
-      "не нужен. Если выбран список пар, каждый пролёт сравнивается с ближайшей парой "
-      "AMSR2/AMSR3 из него: выберите список для того же района и тех же дней. "
-      "Каталог (JAXA или NASA) выбирается слева в «Дополнительных настройках»."),
-  "gs_cover":     "Наименьшая часть района внутри каждого пролёта (грубо), %",
+      f"Программа находит в каталоге {src} пролёты GMI (данные L1B) над районом за выбранные дни "
+      "и сохраняет их список в новый файл. Сами данные не загружаются, учётная запись не нужна. "
+      "Если выбрать список пар, для каждого пролёта будет найдена ближайшая по времени пара "
+      "AMSR2/AMSR3; список должен относиться к тому же району и тем же дням. "
+      "Каталог (JAXA или NASA) выбирается в «Дополнительных настройках» на панели слева."),
+  "gs_cover":     "Минимальное покрытие района каждым пролётом (приближённо), %",
   "gs_pairs":     "Сравнить со списком пар",
-  "gs_no_pairs":  "Без сравнения",
-  "gs_gap":       "Близко = не больше … минут от обоих",
-  "gs_running":   lambda src: f"Запрос к каталогу {src}…",
-  "gs_saved":     lambda name, n: (f"Найдено пролётов GMI: {n}. Сохранено как `{name}` "
-                                   "(существующий файл никогда не заменяется)."),
-  "gs_only":      "Только пролёты, близкие и к AMSR2, и к AMSR3",
+  "gs_no_pairs":  "Не сравнивать",
+  "gs_gap":       "Наибольшая разница во времени с AMSR2 и с AMSR3, мин",
+  "gs_running":   lambda src: f"Идёт поиск в каталоге {src}…",
+  "gs_saved":     lambda name, n: (f"Найдено пролётов GMI: {n}. Результат сохранён в файл `{name}` "
+                                   "(существующие файлы не перезаписываются)."),
+  "gs_only":      "Только пролёты, близкие по времени и к AMSR2, и к AMSR3",
   # map
-  "map_help":     ("Радиояркостная температура, поляризации V и H, из файла AMSR3, AMSR2 или "
-                   "GMI L1B в папке. Фиолетовый — холодно (вода), красный — тепло (суша). Чёрная линия — "
-                   "береговая линия. Белые точки — трек ICESat-2. Серым — пиксели AMSR3, "
-                   "исключённые из-за радиопомех. У GMI нет канала H на 23,8 ГГц."),
+  "map_help":     ("Радиояркостная температура на поляризациях V и H по файлу L1B прибора AMSR3, AMSR2 "
+                   "или GMI. Фиолетовый цвет соответствует низкой температуре (вода), красный — высокой "
+                   "(суша). Чёрная линия — берег, белые точки — трасса ICESat-2. Серым показаны пиксели "
+                   "AMSR3, исключённые из-за радиопомех. У GMI на частоте 23,8 ГГц нет канала H."),
   "nc":           lambda inst: f"Файл {inst} L1B",
   "map_set":      "Каналы",
   "map_set_opt":  lambda fs: " / ".join(f.replace(".", ",") for f in fs) + " ГГц",
-  "track":        "Трек ICESat-2 на карте",
-  "no_track":     "Без трека",
+  "track":        "Трасса ICESat-2 на карте",
+  "no_track":     "Не показывать",
   "shore":        "Файл береговой линии",
-  "box":          "Район карты, градусы",
+  "box":          "Границы карты, градусы",
   "west": "Запад", "east": "Восток", "south": "Юг", "north": "Север",
-  "box_bad":      "Запад должен быть меньше Востока, а Юг меньше Севера.",
+  "box_bad":      "Западная граница должна быть меньше восточной, а южная — меньше северной.",
   "draw":         "Построить карту",
-  "drawing":      "Чтение файла и построение…",
-  "save":         "💾 Сохранить PNG в папку",
-  "saved":        lambda name: f"Сохранено как `{name}` (существующий файл никогда не заменяется).",
-  "map_of":       lambda name: f"Карта по файлу `{name}`",
-  "map_fail":     lambda name: f"Не удалось построить карту: файл `{name}` повреждён или другого вида.",
-  "scale":        "Шкала цветов",
-  "scale_opt":    ["Своя для каждой карты", "Одна для V и H", "Постоянная для канала"],
-  "scale_help":   ("Задаёт начальное положение ползунков ниже; их можно двигать и дальше. "
-                   "«Своя для каждой карты»: от самого холодного до самого тёплого пикселя карты. "
-                   "«Одна для V и H»: один диапазон для обеих карт частоты. "
-                   "«Постоянная для канала»: одни и те же цвета для AMSR2, AMSR3, GMI и всех дат."),
-  "region":       "Постоянная шкала для",
+  "drawing":      "Читаю файл и строю карту…",
+  "save":         "💾 Сохранить PNG в папку проекта",
+  "saved":        lambda name: f"Карта сохранена в файл `{name}` (существующие файлы не перезаписываются).",
+  "map_of":       lambda name: f"Карта построена по файлу `{name}`",
+  "map_fail":     lambda name: f"Не удалось построить карту: файл `{name}` повреждён или имеет другой формат.",
+  "scale":        "Цветовая шкала",
+  "scale_opt":    ["Своя для каждой карты", "Общая для V и H", "Постоянная для канала"],
+  "scale_help":   ("Определяет начальное положение ползунков; потом их можно передвинуть. "
+                   "«Своя для каждой карты» — от самого холодного до самого тёплого пикселя этой карты. "
+                   "«Общая для V и H» — один диапазон для обеих карт одной частоты. "
+                   "«Постоянная для канала» — одинаковые цвета для AMSR2, AMSR3 и GMI на любую дату."),
+  "region":       "Для чего нужна постоянная шкала",
   "region_opt":   ["Суша и вода", "Открытое море"],
-  "region_help":  ("«Открытое море» показывает малые различия над морем; суша и морской лёд при "
-                   "этом в основном получают самый тёплый цвет, как и, возможно, полоса моря у берега."),
-  "span":         "Диапазон цветов, К",
-  "span_help":    ("Фиолетовый — левый ползунок, красный — правый. Сдвиньте их ближе, чтобы увидеть "
-                   "малые различия. Пиксели вне диапазона получают крайний цвет. В сохранённом "
-                   "PNG те же цвета."),
-  "span_reset":   "Вернуть ползунки",
-  "span_bad":     "Раздвиньте ползунки.",
-  "redraw":       "Карта построена на другом языке. Нажмите «Построить карту», чтобы перестроить её.",
-  "depth_of":     lambda name: f"Глубины вдоль трека ICESat-2 `{name}`",
-  "depth_fail":   lambda e: f"Не удалось построить картинку глубин: {e}",
-  "dl_depth":     "⬇ Картинка глубин (PNG)",
-  "dl_depth_help": ("Загружает эту картинку через браузер (в его папку загрузок). "
+  "region_help":  ("Шкала «Открытое море» выделяет небольшие различия температуры над морем. Суша и "
+                   "морской лёд при этом почти целиком окрашены в цвет верхнего края шкалы; так же может "
+                   "выглядеть и полоса моря вдоль берега."),
+  "span":         "Диапазон цветовой шкалы, К",
+  "span_help":    ("Левый ползунок задаёт температуру фиолетового цвета, правый — красного. Чем ближе "
+                   "ползунки, тем заметнее небольшие различия. Пиксели за пределами диапазона окрашены "
+                   "в крайние цвета шкалы. В сохранённом файле PNG цвета такие же."),
+  "span_reset":   "Вернуть ползунки в начальное положение",
+  "span_bad":     "Левый ползунок должен стоять левее правого.",
+  "redraw":       "Подписи на карте сделаны на другом языке. Чтобы обновить их, нажмите «Построить карту».",
+  "depth_of":     lambda name: f"Глубины вдоль трассы ICESat-2 `{name}`",
+  "depth_fail":   lambda e: f"Не удалось построить график глубин: {e}",
+  "dl_depth":     "⬇ Скачать график глубин (PNG)",
+  "dl_depth_help": ("Браузер сохранит график в свою папку загрузок. "
                     "В папку проекта ничего не записывается."),
   "asc": "восходящий", "desc": "нисходящий", "orbit_start": "начало витка",
   # download
-  "get_help":     ("Находит пролёты над районом в выбранные дни и загружает только район "
-                   "и выбранные каналы: небольшой файл .nc и по одному файлу .txt на частоту. "
-                   "Весь файл не загружается."),
+  "get_help":     ("Программа находит пролёты над районом за выбранные дни и загружает только данные "
+                   "внутри района и только по выбранным каналам. Для каждого пролёта создаются "
+                   "небольшой файл .nc и по одному файлу .txt на каждую частоту. Исходный файл целиком "
+                   "не загружается."),
   "get_inst":     "Прибор",
   "get_start":    "Первый день (UTC)",
   "get_end":      "Последний день (UTC)",
-  "get_area":     "Район",
+  "get_area":     "Форма района",
   "get_box":      "Прямоугольник",
   "get_circle":   "Круг",
   "get_lon":      "Долгота центра, ° в. д.",
   "get_lat":      "Широта центра, ° с. ш.",
   "get_radius":   "Радиус, км",
-  "get_cover":    "Наименьшая часть района с данными, %",
+  "get_cover":    "Минимальная доля района, для которой есть данные, %",
   "get_chans":    "Каналы",
-  "get_amsr2":    ("Для AMSR2 нужно больше трафика, чем для AMSR3: около 5–7 МБ на пролёт для двух "
-                   "каналов. Пиксели с радиопомехами не отмечены."),
-  "get_gmi":      ("GMI проходит над районом каждый день в другое время. На 23,8 ГГц нет канала H. "
-                   "Каналы 166 и 183 ГГц здесь пока загрузить нельзя."),
+  "get_amsr2":    ("Для AMSR2 требуется больше трафика, чем для AMSR3: около 5–7 МБ на пролёт при двух "
+                   "каналах. Пиксели с радиопомехами не помечаются."),
+  "get_gmi":      ("Время пролёта GMI меняется день ото дня. На частоте 23,8 ГГц нет канала H. "
+                   "Каналы 166 и 183 ГГц здесь пока недоступны."),
   "ghz":          lambda f: f"{f.replace('.', ',')} ГГц",
   "get_user":     "Имя пользователя G-Portal",
   "get_key":      "Файл закрытого ключа (полный путь)",
-  "get_key_help": ("Ключ читает только программа ssh, он не сохраняется. После удачного входа имя "
-                   "пользователя и этот путь запоминаются на этом компьютере (data/download_login.json)."),
-  "get_out":      lambda p: f"Файлы записываются в `{p}` (существующий файл никогда не заменяется).",
-  "get_bad_area": "Проверьте район: Запад < Востока, Юг < Севера, радиус 1–2000 км.",
+  "get_key_help": ("Ключ читает только программа ssh; сам он нигде не сохраняется. После успешного входа "
+                   "имя пользователя и путь к ключу запоминаются на этом компьютере "
+                   "(data/download_login.json)."),
+  "get_out":      lambda p: f"Файлы сохраняются в папку `{p}` (существующие файлы не перезаписываются).",
+  "get_bad_area": ("Проверьте границы района: западная должна быть меньше восточной, южная — меньше "
+                   "северной, радиус — от 1 до 2000 км."),
   "get_bad_dates": "Последний день не может быть раньше первого.",
   "get_search":   "🔍 Найти пролёты",
-  "get_searching": "Запрос к каталогу JAXA…",
-  "get_found":    lambda n: f"Найдено пролётов: {n}. Время — оценка.",
-  "get_ticked":   lambda n, m: f"Отмечено: {n} из {m}. Загружаются только отмеченные пролёты.",
-  "get_none":     "Пролётов не найдено.",
-  "get_research": "Настройки изменились. Нажмите «Найти пролёты» ещё раз.",
-  "get_need":     ("Введите имя пользователя и файл ключа, выберите хотя бы один канал "
+  "get_searching": "Идёт поиск в каталоге JAXA…",
+  "get_found":    lambda n: f"Найдено пролётов: {n}. Время указано приближённо.",
+  "tick_all":     "Выбрать все",
+  "tick_none":    "Снять выбор",
+  "get_ticked":   lambda n, m: f"Отмечено пролётов: {n} из {m}. Будут загружены только отмеченные.",
+  "get_mb":       lambda mb, top: (f"Ожидаемый трафик: всего примерно {mb:.0f} МБ (оценка). Если для одного пролёта "
+                                   f"потребуется больше {top} МБ, его загрузка будет остановлена."),
+  "get_from_cy":  lambda inst, t: (f"Параметры перенесены из вкладки «Циклон»: {inst}, {t} UTC. Выберите каналы, "
+                                   "проверьте имя пользователя и файл ключа и нажмите «Загрузить данные». "
+                                   "Искать пролёты заново не нужно."),
+  "get_none":     "Пролёты не найдены.",
+  "get_research": "Условия поиска изменились. Нажмите «Найти пролёты» ещё раз.",
+  "get_need":     ("Введите имя пользователя, укажите файл ключа, выберите хотя бы один канал "
                    "и отметьте хотя бы один пролёт."),
-  "get_go":       "⬇️ Загрузить район",
-  "get_running":  "Загрузка…",
-  "get_maps":     ("Карта: голубым показана полоса пролёта, красной линией — район, тёмной — берег. "
-                   "Щёлкните по карте дважды, чтобы увеличить её. Край полосы — оценка."),
-  "get_no_maps":  "Карт нет: файл world_shoreline.npz отсутствует или повреждён. Загрузка работает и без него.",
-  "get_cols":     {"tick": "Загрузить", "map": "Карта", "time": "Время над районом (UTC)", "pass": "Пролёт", "file": "Файл"},
+  "get_go":       "⬇️ Загрузить данные",
+  "get_running":  "Идёт загрузка…",
+  "get_maps":     ("На карте: голубая полоса — полоса обзора, красная линия — граница района, тёмная — "
+                   "берег. Чтобы увеличить карту, дважды щёлкните по ней. Края полосы обзора показаны "
+                   "приближённо."),
+  "get_no_maps":  ("Карты не показаны: файл world_shoreline.npz отсутствует или повреждён. "
+                   "На загрузку данных это не влияет."),
+  "get_cols":     {"tick": "Загрузить", "map": "Карта", "time": "Время над районом (UTC)",
+                   "pass": "Пролёт", "file": "Файл"},
   "get_why":      lambda kind: {
-      "nasa":         "Каталог NASA не ответил, или его ответ нельзя использовать. Попробуйте позже.",
-      "catalogue":    "Каталог JAXA не ответил, или его ответ нельзя использовать. Попробуйте позже.",
-      "no_ssh":       ("Программа ssh не найдена. В Windows: Параметры → Система → Дополнительные "
-                       "компоненты → добавить «Клиент OpenSSH»."),
-      "bad_user":     "Имя пользователя может содержать только латинские буквы, цифры и . _ - @",
+      "nasa":         "Каталог NASA не ответил или прислал непонятный ответ. Попробуйте позже.",
+      "catalogue":    "Каталог JAXA не ответил или прислал непонятный ответ. Попробуйте позже.",
+      "no_ssh":       ("Не найдена программа ssh. Откройте в Windows «Параметры» → «Система» → "
+                       "«Дополнительные компоненты» и добавьте «Клиент OpenSSH»."),
+      "bad_user":     "В имени пользователя допустимы только латинские буквы, цифры и символы . _ - @",
       "no_key":       "Файл ключа не найден. Укажите полный путь, например C:\\keys\\privatekey.key",
-      "ppk_key":      "Это ключ PuTTY (.ppk). Укажите ключ в формате OpenSSH (privatekey.key).",
-      "key_open":     ("ssh не принимает ключ, потому что его могут читать другие пользователи. "
-                       "Исправить один раз в PowerShell: icacls \"ФАЙЛ КЛЮЧА\" /inheritance:r "
+      "ppk_key":      "Это ключ в формате PuTTY (.ppk). Нужен файл ключа в формате OpenSSH (privatekey.key).",
+      "key_open":     ("Программа ssh не принимает ключ, потому что его могут прочитать другие "
+                       "пользователи компьютера. Чтобы это исправить, один раз выполните в PowerShell: "
+                       "icacls \"ФАЙЛ КЛЮЧА\" /inheritance:r "
                        "/grant:r \"$env:USERDOMAIN\\$($env:USERNAME):(R)\""),
-      "key_bad":      ("ssh не может использовать файл ключа: неверный формат или ключ с паролем. "
-                       "Нужен ключ OpenSSH без пароля."),
-      "key_refused":  ("Сервер отказал во входе: неверное имя пользователя, этот ключ не "
-                       "зарегистрирован для этого пользователя в G-Portal, или у ключа есть пароль."),
-      "host_unknown": ("Этот компьютер ещё не знает ключ сервера JAXA. Подключитесь один раз "
-                       "обычной командой sftp, проверьте, что ключ — "
-                       "SHA256:R4U9CMPo2RaB0ODvAxxUoyzVB7Fc0O3cPJIUclSp+rw, ответьте yes, "
-                       "введите bye и повторите."),
-      "host_nocheck": ("Не удалось проверить ключ сервера JAXA (программа ssh-keygen из состава "
-                       "клиента OpenSSH в Windows). Ничего не загружено."),
-      "host_changed": ("ОСТАНОВЛЕНО ДЛЯ БЕЗОПАСНОСТИ: ключ сервера JAXA не совпадает с записанным "
+      "key_bad":      ("Программа ssh не может использовать этот файл ключа: у него неподходящий формат "
+                       "или он защищён паролем. Нужен ключ OpenSSH без пароля."),
+      "key_refused":  ("Сервер отклонил вход. Возможные причины: неверное имя пользователя, ключ не "
+                       "зарегистрирован в G-Portal для этого пользователя или защищён паролем."),
+      "host_unknown": ("Этому компьютеру ещё не известен ключ сервера JAXA. Один раз подключитесь к "
+                       "серверу командой sftp и убедитесь, что показан ключ "
+                       "SHA256:R4U9CMPo2RaB0ODvAxxUoyzVB7Fc0O3cPJIUclSp+rw. Ответьте yes, затем введите "
+                       "bye и повторите загрузку."),
+      "host_nocheck": ("Не удалось проверить ключ сервера JAXA. Для проверки нужна программа ssh-keygen, "
+                       "которая входит в «Клиент OpenSSH» Windows. Ничего не загружено."),
+      "host_changed": ("ОСТАНОВЛЕНО В ЦЕЛЯХ БЕЗОПАСНОСТИ: ключ сервера JAXA не совпадает с известным "
                        "(SHA256:R4U9…+rw). Ничего не загружено. Не продолжайте, пока JAXA не "
-                       "подтвердит смену ключа."),
-      "no_dns":       "Имя сервера не найдено: нет интернета или не отвечает сервер имён (DNS).",
-      "no_connect":   ("Сервер SFTP JAXA не пустил (нет ответа или соединение оборвалось). "
-                       "Этот сервер часто работает с перебоями: попробуйте позже."),
-      "server_cut":   ("Сервер JAXA закрыл соединение. Этот сервер часто работает с перебоями: "
+                       "подтвердит, что ключ сменился."),
+      "no_dns":       "Не удалось найти сервер: нет подключения к интернету или не отвечает служба имён (DNS).",
+      "no_connect":   ("Не удалось подключиться к серверу SFTP JAXA: он не ответил или разорвал "
+                       "соединение. Этот сервер часто работает с перебоями, попробуйте позже."),
+      "server_cut":   ("Сервер JAXA разорвал соединение. Он часто работает с перебоями, "
                        "попробуйте позже."),
-      "timeout":      "Сервер JAXA не отвечал 60 с. Попробуйте позже.",
-      "bad_name":     "Каталог выдал необычное имя файла; оно не использовано.",
-      "not_found":    "Файла нет на сервере SFTP (перемещён или ещё не опубликован).",
-      "bad_file":     "Файл не удалось прочитать как файл L1B этого прибора.",
-      "too_much":     "Для этого пролёта нужно слишком много трафика; он остановлен.",
-      "write":        "Результат не удалось записать (диск заполнен или нет прав на папку).",
-  }.get(kind, "Непредвиденная ошибка: см. технические подробности."),
-  "get_details":  "Технические подробности",
-  "get_result":   lambda w, sk, f, mb: (f"Пролётов записано: {w}, пропущено: {sk}, "
-                                        f"с ошибкой: {f}. Прочитано "
+      "timeout":      "Сервер JAXA не отвечал 60 секунд. Попробуйте позже.",
+      "bad_name":     "Каталог вернул имя файла неожиданного вида, поэтому файл пропущен.",
+      "not_found":    "Файла нет на сервере SFTP: он перемещён или ещё не опубликован.",
+      "bad_file":     "Не удалось прочитать файл: он не похож на данные L1B этого прибора.",
+      "too_much":     "Загрузка этого пролёта остановлена: она потребовала бы слишком много трафика.",
+      "write":        "Не удалось сохранить результат: диск заполнен или нет прав на запись в папку.",
+  }.get(kind, "Непредвиденная ошибка. Подробности — в технических сведениях."),
+  "get_details":  "Технические сведения",
+  "get_result":   lambda w, sk, f, mb: (f"Пролётов сохранено: {w}, пропущено: {sk}, "
+                                        f"не удалось загрузить: {f}. Получено "
                                         + f"{mb:.1f}".replace(".", ",") + " МБ."),
-  "get_skip_no_pixel": "в районе нет ни одного пикселя",
-  "get_skip_low_cover": "данные покрывают слишком малую часть района",
-  "get_skipped":  "Пропущено (это не ошибка):",
-  "get_failed":   "С ошибкой:",
+  "get_skip_no_pixel": "в район не попал ни один пиксель",
+  "get_skip_low_cover": "данные есть для слишком малой части района",
+  "get_skipped":  "Пропущены (это не ошибка):",
+  "get_failed":   "Не удалось загрузить:",
   # help and exit
   "btn_help":     "❓ Справка",
   "help_title":   "Справка",
   "help_text":    (
-      "**Что делает программа.** Находит моменты, когда разные спутники наблюдают "
-      "один и тот же район близко по времени, и показывает результаты.\n\n"
-      "**📡 Пары AMSR2 / AMSR3.** «Новый поиск пар» запрашивает в каталоге JAXA пролёты "
-      "над районом (прямоугольник или круг) в выбранные дни и записывает новый файл пар; "
-      "пролёт не учитывается, если в него попадает меньшая часть района, чем задано. "
-      "Чтобы снова открыть результат прежнего поиска, выберите его в списке "
-      "«Файл результатов». Ползунок задаёт разницу во времени, кнопки — дневные "
-      "или ночные пролёты.\n\n"
-      "**🔦 Пролёты ICESat-2.** Показывает, когда ICESat-2 проходил над районом и какая "
-      "пара AMSR2/AMSR3 была ближайшей по времени. Строки «прогноз» — будущие пролёты, "
-      "рассчитанные по орбите. Вкладка только показывает сохранённые результаты; "
-      "начать новый поиск здесь пока нельзя.\n\n"
-      "**🌧️ Пролёты GMI.** «Новый поиск пролётов GMI» показывает, когда GMI (спутник GPM) "
-      "проходил над районом, и записывает новый файл. Выберите список пар, чтобы увидеть "
-      "пролёты, близкие по времени и к AMSR2, и к AMSR3. Поиск идёт по каталогу JAXA; "
-      "«Дополнительные настройки» слева переключают его на NASA.\n\n"
-      "**⬇️ Загрузка.** Выберите прибор, дни, район (прямоугольник или круг), "
-      "наименьшую покрытую часть района и каналы. «Найти пролёты» показывает пролёты; "
-      "«Загрузить район» читает из каждого файла на сервере JAXA только район и выбранные "
-      "каналы и записывает небольшой файл .nc и по одному файлу .txt на частоту в папку "
-      "data\\amsr3_subsets, data\\amsr2_subsets или data\\gmi_subsets. Пролёт пропускается, если данных в районе меньше, чем задано.\n\n"
-      "**🗺️ Карта.** Выберите прибор (AMSR3, AMSR2 или GMI), каналы, файл, трек и район "
-      "карты, затем нажмите «Построить карту». «Сохранить PNG» записывает картинку в "
-      "папку results\\maps. Если выбран трек, под картой появляется картинка глубин: "
-      "плотность фотонов и глубины ATL13 (красные точки) или только глубины ATL13, если "
-      "у трека нет файла фотонов; её кнопка загружает её в формате PNG.\n\n"
-      "**Файлы.** Данные хранятся в папке data, результаты — в папке results "
-      "(своя подпапка для каждого вида, например results\\maps); файлы, оставленные "
-      "в самой папке проекта, тоже находятся. Программа никогда не изменяет и не "
-      "заменяет файлы; новый результат всегда получает новое имя.\n\n"
-      "**Выход.** Кнопка «Выход» останавливает программу. Затем закройте вкладку браузера."),
+      "**Назначение программы.** Программа находит случаи, когда разные спутники наблюдали "
+      "один и тот же район почти одновременно, и показывает результаты.\n\n"
+      "**📡 Пары AMSR2 / AMSR3.** В разделе «Новый поиск пар» задайте район (прямоугольник или "
+      "круг) и дни. Программа найдёт пролёты в каталоге JAXA и сохранит список пар в новый файл. "
+      "Пролёты, которые покрывают меньшую часть района, чем задано, не учитываются. Результаты "
+      "прежних поисков можно открыть в списке «Файл с результатами». Ползунок ограничивает "
+      "разницу во времени, а переключатель оставляет только дневные или только ночные пролёты.\n\n"
+      "**🔦 Пролёты ICESat-2.** Здесь показано, когда ICESat-2 проходил над районом и какая пара "
+      "AMSR2/AMSR3 была ближайшей по времени. Строки со статусом «прогноз» — это будущие пролёты, "
+      "рассчитанные по орбите. Вкладка показывает только сохранённые результаты: начать новый "
+      "поиск здесь пока нельзя.\n\n"
+      "**🌧️ Пролёты GMI.** В разделе «Новый поиск пролётов GMI» программа находит пролёты GMI "
+      "(спутник GPM) над районом и сохраняет их список в новый файл. Чтобы увидеть пролёты, "
+      "близкие по времени и к AMSR2, и к AMSR3, выберите список пар. Поиск идёт по каталогу JAXA; "
+      "каталог NASA можно выбрать в «Дополнительных настройках» на панели слева.\n\n"
+      "**⬇️ Загрузка.** Выберите прибор, дни, район (прямоугольник или круг), минимальную долю "
+      "района с данными и каналы. Кнопка «Найти пролёты» выводит список пролётов. Кнопка "
+      "«Загрузить данные» получает с сервера JAXA только данные внутри района по выбранным "
+      "каналам. Для каждого пролёта сохраняются небольшой файл .nc и по одному файлу .txt на "
+      "каждую частоту — в папку data\\amsr3_subsets, data\\amsr2_subsets или data\\gmi_subsets. "
+      "Если данные есть для меньшей части района, чем задано, пролёт пропускается.\n\n"
+      "**🗺️ Карта.** Выберите прибор (AMSR3, AMSR2 или GMI), каналы, файл, трассу ICESat-2 и "
+      "границы карты, затем нажмите «Построить карту». Кнопка «Сохранить PNG в папку проекта» "
+      "сохраняет карту в папку results\\maps. Если выбрана трасса, под картой появляется график "
+      "глубин: плотность фотонов и глубины ATL13 (красные точки). Если для трассы нет файла "
+      "фотонов, показаны только глубины ATL13. Кнопка под графиком скачивает его в формате PNG.\n\n"
+      "**🌀 Циклон.** Укажите место и время (UTC) вблизи центра уже прошедшего циклона и нажмите "
+      "«Построить траекторию». На карте и в таблице появится траектория центра по давлению ERA5. "
+      "Если нужных данных в папке нет, программа подскажет, что загрузить и сколько это займёт места. "
+      "Когда вы примете траекторию, кнопка «Найти пролёты» покажет пролёты AMSR2, AMSR3 и GMI над "
+      "движущимся центром. Снимите отметки с тех, которые вам не нужны. Кнопка "
+      "«Перейти к загрузке» откроет вкладку «Загрузка», где уже будут заданы выбранный пролёт и круг "
+      "вокруг центра циклона. Кнопка «Построить карту циклона» показывает облачность, изобары, "
+      "ветер и центры на время выбранного пролёта; каждый слой можно скрыть. Под ней — четыре "
+      "небольшие карты по данным ERA5: водяной пар, вода в облаках, осадки за час и за сутки.\n\n"
+      "**Файлы.** Данные хранятся в папке data, результаты — в папке results, в отдельной "
+      "подпапке для каждого вида (например, results\\maps). Файлы, которые лежат прямо в папке "
+      "проекта, программа тоже находит. Файлы данных и результатов никогда не изменяются и не "
+      "перезаписываются: каждый новый результат получает новое имя.\n\n"
+      "**Выход.** Чтобы завершить работу, нажмите кнопку «Выход», а затем закройте вкладку браузера."),
   "btn_exit":     "⏹  Выход",
-  "exit_help":    "Закрыть программу",
-  "shutting":     "Программа остановлена. Вкладку можно закрыть.",
+  "exit_help":    "Завершить работу программы",
+  "shutting":     "Программа остановлена. Вкладку браузера можно закрыть.",
+  # cyclone
+  "tab_cyclone":  "🌀 Циклон",
+  "cy_help":      ("Укажите место и время (UTC) вблизи центра уже прошедшего циклона. Программа найдёт "
+                   "ближайший центр по полю давления на уровне моря ERA5 и час за часом проследит его "
+                   "перемещение до и после этого времени. Траектория строится только "
+                   "по файлам из папки data\\era5."),
+  "cy_lat":       "Широта, ° (южная — со знаком минус)",
+  "cy_lon":       "Долгота, ° (западная — со знаком минус)",
+  "cy_day":       "Дата",
+  "cy_time":      "Время, UTC",
+  "cy_follow":    "🌀 Построить траекторию",
+  "cy_running":   "Определяю положение центра…",
+  "cy_need":      lambda mb: (f"В папке data\\era5 нет данных о давлении для этого места и времени. Нужно "
+                              f"загрузить около {mb:.0f} МБ (давление и ветер). Выполните в папке проекта "
+                              "команду, показанную ниже, и снова нажмите «Построить траекторию»."),
+  "cy_no_centre": lambda km: (f"В это время в радиусе {km} км от указанного места нет центра "
+                              "пониженного давления."),
+  "cy_file":      "Не удалось прочитать файл ERA5.",
+  "cy_bad":       lambda names: f"Не удалось открыть файлы, они пропущены: {names}",
+  "cy_found":     lambda n, km: (f"Найдено положений центра: {n} (по одному на каждый час). В указанное "
+                                 f"время центр находился в {km:.0f} км от заданного места."),
+  "cy_begin":     lambda t, why: f"Начало траектории: {t} UTC ({why}).",
+  "cy_end":       lambda t, why: f"Конец траектории: {t} UTC ({why}).",
+  "cy_why":       {"data": "граница имеющихся данных о давлении",
+                   "edge": "центр у границы загруженного района",
+                   "faded": "за пределами этого срока отдельный центр не выделяется"},
+  "cy_shore":     "Береговая линия",
+  "cy_hourly":    "Положение центра через каждый час",
+  "cy_start":     "Положение центра в указанное время",
+  "cy_lowest":    "Наименьшее давление",
+  "cy_hpa":       "гПа",
+  "cy_near":      lambda km, hpa: f"{km:.0f} км, " + f"{hpa:.1f}".replace(".", ",") + " гПа",
+  "cy_cols":      {"time": "Время (UTC)", "lat": "Широта, °", "lon": "Долгота, °",
+                   "hpa": "Давление в центре, гПа", "near": "Соседний центр"},
+  "cy_note":      ("За центр циклона принят узел сетки ERA5 (шаг 0,25°) с наименьшим давлением, поэтому "
+                   "его положение известно с точностью примерно до 25 км. В столбце «Соседний центр» "
+                   "указаны расстояние до другого хорошо выраженного центра в радиусе 700 км и давление "
+                   "в нём."),
+  "cy_accept":    "✔ Принять траекторию",
+  "cy_accept_help": ("Проверьте траекторию. Если она верна, примите её: после этого можно будет искать "
+                     "пролёты спутников. Если нет, измените место или время и постройте траекторию заново."),
+  "cy_pass_title": "Пролёты спутников над центром циклона",
+  "cy_pass_help": ("Программа находит в каталоге JAXA пролёты AMSR2, AMSR3 и GMI, при которых центр циклона "
+                   "попадал в полосу обзора. Движение центра учитывается: его положение берётся на момент "
+                   "каждого пролёта. Учитываются и пролёты не более чем за 30 минут до начала траектории или "
+                   "после её конца: для них берётся положение центра в её первый или последний час. "
+                   "Сами данные не загружаются, учётная запись не нужна."),
+  "cy_pass_found": lambda n, mb: (f"Найдено пролётов: {n}. Время указано приближённо, с точностью до "
+                                  "нескольких минут. Получено из каталога: "
+                                  + f"{mb:.2f}".replace(".", ",") + " МБ."),
+  "cy_pass_unknown": lambda n: ("Не учтены файлы, для которых в каталоге нет пригодных данных о времени "
+                                f"или границах полосы обзора: {n}."),
+  "cy_pass_maps": lambda km: (f"На карте: голубая полоса — полоса обзора, красный круг — {km} км вокруг "
+                              "центра, тёмная линия — берег. Чтобы увеличить карту, дважды щёлкните по ней. "
+                              "Края полосы обзора показаны приближённо."),
+  "cy_pass_cols": lambda km: {
+      "tick": "Выбрать", "map": "Карта", "time": "Время над центром (UTC)", "inst": "Прибор",
+      "pass": "Пролёт", "hpa": "Давление, гПа", "lat": "Широта, °", "lon": "Долгота, °",
+      "cover": f"Покрытие в радиусе {km} км, %", "note": "Примечание"},
+  "cy_ticked":    lambda n, m: f"Отмечено пролётов: {n} из {m}.",
+  "cy_pick":      "Выбранный пролёт (для загрузки и карты циклона)",
+  "cy_dl":        "⬇️ Перейти к загрузке",
+  "cy_dl_help":   ("Откроется вкладка «Загрузка», где уже будут заданы этот пролёт и круг вокруг центра "
+                   "циклона. Сама загрузка при этом не начнётся."),
+  "cy_dl_180":    lambda r: (f"Радиус круга уменьшен до {r:.0f} км: вкладка «Загрузка» не работает с районами, "
+                             "которые пересекают меридиан 180°."
+                             if r else "Загрузить этот пролёт здесь нельзя: центр слишком близко к меридиану 180°, "
+                             "а вкладка «Загрузка» не работает с районами, которые его пересекают."),
+  "cm_head":      "Карта циклона",
+  "cm_help":      ("Облачность, изобары, ветер и центры на одной карте на время выбранного пролёта. "
+                   "Используются только файлы, которые уже есть в папке data."),
+  "cm_draw":      "🌀 Построить карту циклона",
+  "cm_drawing":   "Читаю файлы и строю карту…",
+  "cm_layers":    {"clouds": "Облачность", "era5": "Изобары ERA5", "jma": "Изобары JMA", "wind": "Ветер",
+                   "centres": "Центры"},
+  "cm_title":     lambda t: f"Циклон, {t} UTC",
+  "cm_when":      lambda t, m: f"{t:%d.%m %H:%M} UTC" + (
+                      f" (на {_h_min(abs(m), 'ч', 'мин')} {'позже' if m > 0 else 'раньше'})" if m else ""),
+  "cm_clouds":    "Температура облаков, К (Himawari-9)",
+  "cm_era5":      "Давление ERA5, изобары через 4 гПа",
+  "cm_jma":       "Давление JMA (JRA-3Q), изобары через 4 гПа",
+  "cm_wind":      "Ветер ASCAT (длинное перо — 5 м/с, треугольник — 25 м/с)",
+  "cm_main":      "Главный центр",
+  "cm_second":    "Второй центр",
+  "cm_moved":     "Главный центр во время измерения ветра",
+  "cm_note":      ("Для каждого слоя на карте указано его время и насколько оно отличается от времени пролёта. "
+                   "Давление ERA5 рассчитано на время пролёта по двум ближайшим часам, данные JMA выходят раз в "
+                   "6 часов. Изобары обрываются на границе загруженного района. Высокие облака у 57° с. ш. "
+                   "показаны примерно на 20 км дальше от спутника, чем на самом деле."),
+  "cm_no_clouds": lambda part, mb: (("Не хватает части снимка облачности." if part else
+                                     "Нет снимка Himawari-9, сделанного не более чем за 30 минут до пролёта "
+                                     "или после него.")
+                                    + f" Нужно загрузить около {mb} МБ. Выполните в папке проекта команду, "
+                                    "показанную ниже, и постройте карту ещё раз."),
+  "cm_no_era5":   "В папке data\\era5 нет давления ERA5 на это время.",
+  "cm_no_jma":    ("Нет данных JMA о давлении (JRA-3Q), близких к пролёту: разница должна быть не больше 3 часов. "
+                   "Скачайте файл по ссылке ниже (около 0,5 МБ), положите его в папку data\\jra3q, не меняя "
+                   "имени, и постройте карту ещё раз."),
+  "cm_no_wind":   ("Нет данных ASCAT о ветре вблизи центра, полученных не более чем за 6 часов до пролёта или после "
+                   "него. Их загружает ascat_get.py (около 0,5 МБ на пролёт), но для этого нужно знать время "
+                   "пролёта ASCAT, а находить его программа пока не умеет."),
+  "cm_unseen":    "Облачность не показана: этот район не виден со спутника Himawari-9.",
+  "cm_library":   ("Не удалось прочитать данные JMA о давлении: библиотека Python eccodes не установлена или не "
+                   "запускается. Установите её командой, показанной ниже (около 8 МБ), и перезапустите программу."),
+  "cm_bad":       lambda name: f"Не удалось прочитать файл, слой не показан: {name}.",
+  "cm_small":     "Водяной пар, вода в облаках и осадки (ERA5)",
+  "cm_maps":      {"vapour": "Влагозапас атмосферы", "cloud": "Водозапас облаков",
+                   "rain": "Осадки за 1 час", "rain24": "Осадки за 24 часа"},
+  "cm_units":     {"vapour": "кг/м²", "cloud": "кг/м²", "rain": "мм", "rain24": "мм"},
+  "cm_span":      lambda a, b: f"{a:%d.%m %H:%M} – {b:%d.%m %H:%M} UTC",
+  "cm_small_note": ("ERA5 — это расчёт по модели, а не измерения. Влагозапас атмосферы (водяной пар) и водозапас "
+                    "облаков (жидкая вода) показаны на ближайший к пролёту целый час. Осадки (дождь и снег) — за "
+                    "тот час, в который был пролёт, и за 24 часа до последнего целого часа перед ним. Центры "
+                    "показаны на время пролёта. Белый цвет — значения ниже начала шкалы, серый — места, для "
+                    "которых данные не загружены."),
+  "cm_no_small":  lambda maps, mb: (f"Нет данных ERA5 для карт: {', '.join(maps)}. Нужно загрузить около "
+                                    f"{f'{mb:.1f}'.replace('.', ',')} МБ. Выполните в папке проекта то, что показано "
+                                    "ниже, и постройте карту ещё раз. Подготовка файла на сервере Copernicus "
+                                    "может занять несколько часов."),
   # column names
   "cols": {
-    "date_utc": "Дата (UTC)", "pass": "Пролёт", "amsr2_utc": "AMSR2 (UTC)",
-    "amsr3_utc": "AMSR3 (UTC)", "gap_min_amsr3_minus_amsr2": "Разница AMSR3−AMSR2, мин",
+    "date_utc": "Дата (UTC)", "pass": "Пролёт", "amsr2_utc": "Время AMSR2 (UTC)",
+    "amsr3_utc": "Время AMSR3 (UTC)", "gap_min_amsr3_minus_amsr2": "Разница AMSR3 − AMSR2, мин",
     "note": "Примечание", "amsr2_quality": "Качество AMSR2", "amsr3_quality": "Качество AMSR3",
-    "status": "Статус", "icesat2_utc": "ICESat-2 (UTC)", "icesat2_dir": "Направление",
-    "beams": "Лучи", "n_points": "Точек в квадрате",
-    "gap_min_icesat2_minus_amsr2": "Разница ICESat-2−AMSR2, мин",
-    "gap_min_icesat2_minus_amsr3": "Разница ICESat-2−AMSR3, мин",
-    "amsr2_cover_pct": "Покрытие AMSR2, %", "amsr3_cover_pct": "Покрытие AMSR3, %",
-    "gmi_utc": "GMI (UTC)", "gmi_dir": "Направление", "cover_pct": "Покрытие GMI, %",
-    "match": "Близко к обоим", "gap_min_gmi_minus_amsr2": "Разница GMI−AMSR2, мин",
-    "gap_min_gmi_minus_amsr3": "Разница GMI−AMSR3, мин", "product": "Продукт",
+    "status": "Статус", "icesat2_utc": "Время ICESat-2 (UTC)", "icesat2_dir": "Направление",
+    "beams": "Лучи", "n_points": "Точек в районе",
+    "gap_min_icesat2_minus_amsr2": "Разница ICESat-2 − AMSR2, мин",
+    "gap_min_icesat2_minus_amsr3": "Разница ICESat-2 − AMSR3, мин",
+    "amsr2_cover_pct": "Покрытие района AMSR2, %", "amsr3_cover_pct": "Покрытие района AMSR3, %",
+    "gmi_utc": "Время GMI (UTC)", "gmi_dir": "Направление", "cover_pct": "Покрытие района GMI, %",
+    "match": "Близок к обоим", "gap_min_gmi_minus_amsr2": "Разница GMI − AMSR2, мин",
+    "gap_min_gmi_minus_amsr3": "Разница GMI − AMSR3, мин", "product": "Продукт",
     "size_mb": "Размер файла, МБ", "gmi_granule": "Файл",
   },
-  "val": {"day (asc)": "день (восх.)", "night (desc)": "ночь (нисх.)",
+  "val": {"day (asc)": "дневной (восходящий)", "night (desc)": "ночной (нисходящий)",
           "partial scene: time estimate unreliable": "неполная сцена: оценка времени ненадёжна",
           "partial orbit: time estimate unreliable": "неполный виток: оценка времени ненадёжна",
-          "asc": "восх.", "desc": "нисх.", "yes": "да", "no": "нет"},
+          "asc": "восходящий", "desc": "нисходящий", "yes": "да", "no": "нет"},
 },
 }
 
@@ -532,3 +803,8 @@ def _ru_plural(n, one, few, many):
     if 2 <= n % 10 <= 4:
         return few
     return many
+
+
+def _h_min(m, h, minute):
+    """Minutes as text: "2 h 05 min", or "7 min"."""
+    return f"{m // 60} {h} {m % 60:02d} {minute}" if m >= 60 else f"{m} {minute}"

@@ -4,13 +4,22 @@ What changed for users, newest first.
 
 ## Unreleased
 
+### Added
+- Cyclone tab: if the ERA5 pressure for the given place and time is missing, the button "Download ERA5 and JMA" gets it, together with the pressure of JMA (JRA-3Q). While ERA5 is still waiting, a rough first path from JMA is shown, every 6 hours; the hourly ERA5 path then takes its place. The progress is shown and the downloads can be cancelled. The commands are still there under "Run it by hand".
+- Cyclone tab: under the picture, buttons download the missing Himawari-9 image, JMA pressure and ERA5 maps (water vapour, cloud water, precipitation) instead of commands to run by hand. Each download shows its progress and can be cancelled; the picture is then drawn again by itself.
+- Download tab: when a download has finished, "Show the map" opens the Map tab with the new file and draws it. If the download gave several files, "Previous" and "Next" there go through them. Files that were already there count too.
+- `jra3q_get.py`: downloads JMA sea level pressure (JRA-3Q, every 6 hours, 1.25 degree grid). No account. Nothing is downloaded twice. `--hours` takes only chosen times of the day.
+
 ### Changed
+- Cyclone tab: "Draw the picture" now comes first after a pass is chosen; the button for the satellite data stands below the picture and is called "Download the AMSR3 data of this pass" (or AMSR2, GMI). The Download tab then shows only what matters for this pass, with "Back to the cyclone" and "Show all settings".
 - Cyclone tab: the list of satellite passes is saved in `data/cyclone_passes`. For the same path it appears at once, without internet; JAXA's catalogue is asked again only on request, and the older lists are kept. If a new search fails, the list already shown stays.
 - Cyclone tab: when a list of passes is shown, the search button stands below its message and is called "Search the catalogue again". A search that is running can be cancelled; the list already shown stays.
 - Download tab and `amsr3_get.py`: nothing is downloaded twice. If a pass is already saved for the same or a larger area, only its missing channels are downloaded, into a new file; if nothing is missing, there is no login. The traffic estimate counts only what is missing.
 - `era5_get.py`: nothing is downloaded twice. The files in `data/era5` are checked first, and only the missing variables, days and hours are ordered; `--dry-run` shows what is there and what is missing.
 - `ascat_get.py`: nothing is downloaded twice. The positions of an orbit are saved once in `data/ascat`; after that only the missing scan lines of a pass are downloaded, and there is no login if nothing is missing. `--dry-run` shows what is there and what is missing.
 - Cyclone tab: ASCAT wind of one pass that is saved in several parts is joined in the picture.
+- Download tab: a running download can be cancelled. The connection is closed at once, the finished passes stay, and the pass being read leaves no file. The other tabs can be used while it runs.
+- Cyclone tab: "Accept this path" also saves the cyclone, with a name if you give one. The new list "Saved cyclones" at the top of the tab shows them in order of time and opens one with its path and passes, without internet. Cyclones whose passes were searched before are in the list too. "Remove from the list" leaves all data in place.
 
 ## 0.3.0 - 2026-12-26
 

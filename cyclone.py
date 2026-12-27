@@ -9,12 +9,19 @@ last one. If there is none, the path ends: it never jumps to another low.
 
 Input: the files of era5_get.py with pressure (variable msl), all in data/era5.
 
+While ERA5 is still waiting, first_path gives a rough path from the JMA files of jra3q_get.py
+(every 6 hours, 1.25 degree grid). It is only for looking: the passes need the ERA5 path.
+
 Passes: AMSR2, AMSR3 and GMI. A pass counts if the centre, at its place at the time of the
 pass, lies inside the outline of the pass in the catalogue (for GMI uncertain by about 25 km).
 Up to EDGE_S before the first and after the last hour of the path the centre is taken at its
 place at that hour, so a path of one single hour can have passes too.
 The passes found are kept in data/cyclone_passes, one new file per search. The same path
 gets its passes from there, without internet. No file there is ever replaced or deleted.
+
+Saved cyclones: an accepted path is kept in data/cyclone_archive, one new file each time. The
+newest file of a path counts; one with "removed" takes the path off the list. So no file there
+is ever replaced or deleted either.
 """
 
 import contextlib
@@ -30,6 +37,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
 import coincidence
+import jra3q_get
 import pass_preview
 import paths
 from coincidence import R_EARTH
@@ -37,6 +45,9 @@ from coincidence import R_EARTH
 HOUR = 3600
 START_KM = 500      # the first centre is looked for this far from the given place
 MAX_STEP = 200      # longest way of the centre in one hour, on the grid
+JMA_STEP = 750      # the same in the 6 hours between two JMA times
+JMA_MISS = 500      # JMA: farther than this from where the last movement leads is another low ...
+SLOW_KM = 300       # ... unless it is this close to the last place: the cyclone has slowed down
 SAME_KM = 100       # lows closer than this are one centre (the deepest counts)
 NEAR_KM = 700       # another centre within this distance is reported ...
 NEAR_HPA = 2        # ... if it is this much deeper than the mean 150-250 km around it
@@ -44,6 +55,7 @@ EDGE_S = 1800       # passes this long before the first or after the last hour o
 AROUND_KM = 500     # a pass: which part of this circle around the centre does it cover?
 TURN_S = 600        # GMI near 65 N or S: the ways north and south closer in time than this are one pass
 SAVED = os.path.join(paths.HERE, "data", "cyclone_passes")     # the passes found, one file per search
+ARCHIVE = os.path.join(paths.HERE, "data", "cyclone_archive")  # the accepted cyclones
 
 
 class NoPath(Exception):
@@ -100,6 +112,37 @@ class Pressure:
         return None
 
 
+class JmaPressure:
+    """The same for the files anl_surf125.YYYYMMDDHH of JMA (JRA-3Q), every 6 hours."""
+
+    def __init__(self, names):
+        self.hours, self.bad, self.kept = {}, [], {}
+        for name in names:
+            try:
+                when = dt.datetime.strptime(os.path.basename(name), "anl_surf125.%Y%m%d%H")
+            except ValueError:                    # the fine grid, or an unfinished file
+                continue
+            self.hours[int(when.replace(tzinfo=dt.timezone.utc).timestamp())] = name
+
+    def field(self, t, lat, lon):
+        """The part of the globe around the point, or None."""
+        if t not in self.hours:
+            return None
+        if t not in self.kept:
+            try:
+                self.kept[t] = jra3q_get.read_pressure(self.hours[t])
+            except (OSError, ValueError):
+                self.bad.append(self.hours[t])
+                self.kept[t] = None
+        if self.kept[t] is None:
+            return None
+        lats, lons, p = self.kept[t]
+        rows = np.nonzero(abs(lats - lat) <= 25)[0]
+        n, step = len(lons), 360 / len(lons)
+        cols = round((lon - lons[0]) / step) + np.arange(-int(40 / step), int(40 / step) + 1)
+        return lats[rows], lons[0] + cols * step, p[np.ix_(rows, cols % n)]
+
+
 def centres(lats, lons, p):
     """All centres of one hour, deepest first: [(lat, lon, hPa)]. The outer row of the
     area cannot be judged and is left out."""
@@ -128,27 +171,32 @@ def other_near(field, found, here):
     return None
 
 
-def _walk(data, first, step):
-    """Follow the centre from the row `first`, hour by hour (step = +1 or -1).
-    Returns the new rows and why the path ends: "data", "edge" or "faded"."""
+def _walk(data, first, step, reach=MAX_STEP, miss=math.inf):
+    """Follow the centre from the row `first`; step: seconds to the next time, forward or back.
+    reach: longest way (km) in one step; miss: farthest from where the last movement leads.
+    Returns the new rows and why the path ends: "data", "edge", "faded" or "unsure" (JMA only)."""
     rows, last, move = [], first, (0.0, 0.0)
     while True:
-        t = last["t"] + step * HOUR
+        t = last["t"] + step
         if t not in data.hours:
             return rows, "data"
         field = data.field(t, last["lat"], last["lon"])
         if field is None:
             return rows, "edge"
         found = centres(*field)
-        near = [c for c in found if distance(last["lat"], last["lon"], c[0], c[1]) <= MAX_STEP]
+        near = [c for c in found if distance(last["lat"], last["lon"], c[0], c[1]) <= reach]
         if not near:
             lats, lons, _ = field
             km = 111 * min(last["lat"] - lats.min(), lats.max() - last["lat"])
             side = (last["lon"] - lons[0]) % 360
             km = min(km, 111 * math.cos(math.radians(last["lat"])) * min(side, lons[-1] - lons[0] - side))
-            return rows, "edge" if km < MAX_STEP else "faded"
+            return rows, "edge" if km < reach else "faded"
         goal = last["lat"] + move[0], last["lon"] + move[1]
         here = min(near, key=lambda c: distance(*goal, c[0], c[1]))
+        if rows and distance(*goal, here[0], here[1]) > miss:
+            here = min(near, key=lambda c: distance(last["lat"], last["lon"], c[0], c[1]))
+            if distance(last["lat"], last["lon"], here[0], here[1]) > SLOW_KM:
+                return rows, "unsure"
         move = here[0] - last["lat"], (here[1] - last["lon"] + 180) % 360 - 180
         last = {"t": t, "lat": here[0], "lon": here[1], "hpa": here[2],
                 "near": other_near(field, found, here)}
@@ -159,22 +207,31 @@ def follow(names, lat, lon, when):
     """Path of the centre nearest to lat, lon at the hour nearest to `when` (UTC).
     Returns {"rows": in order of time, "start": index of the first centre, "km": its distance
     from the given place, "begin", "end": why the path ends there, "bad": unreadable files}."""
-    t = round(when.replace(tzinfo=dt.timezone.utc).timestamp() / HOUR) * HOUR
     with Pressure(names) as data:
-        field = data.field(t, lat, lon)
-        if field is None:
-            raise NoPath("no_data")
-        found = centres(*field)
-        km, here = min(((float(distance(lat, lon, c[0], c[1])), c) for c in found),
-                       default=(math.inf, None))
-        if km > START_KM:
-            raise NoPath("no_centre")
-        first = {"t": t, "lat": here[0], "lon": here[1], "hpa": here[2],
-                 "near": other_near(field, found, here)}
-        before, begin = _walk(data, first, -1)
-        after, end = _walk(data, first, 1)
-        return {"rows": before[::-1] + [first] + after, "start": len(before), "km": km,
-                "begin": begin, "end": end, "bad": data.bad}
+        return _path(data, lat, lon, when, HOUR)
+
+
+def first_path(names, lat, lon, when):
+    """The same from the JMA files, every 6 hours. ImportError if eccodes is missing."""
+    return _path(JmaPressure(names), lat, lon, when, 6 * HOUR, JMA_STEP, JMA_MISS)
+
+
+def _path(data, lat, lon, when, step, *limits):
+    t = round(when.replace(tzinfo=dt.timezone.utc).timestamp() / step) * step
+    field = data.field(t, lat, lon)
+    if field is None:
+        raise NoPath("no_data")
+    found = centres(*field)
+    km, here = min(((float(distance(lat, lon, c[0], c[1])), c) for c in found),
+                   default=(math.inf, None))
+    if km > START_KM:
+        raise NoPath("no_centre")
+    first = {"t": t, "lat": here[0], "lon": here[1], "hpa": here[2],
+             "near": other_near(field, found, here)}
+    before, begin = _walk(data, first, -step, *limits)
+    after, end = _walk(data, first, step, *limits)
+    return {"rows": before[::-1] + [first] + after, "start": len(before), "km": km,
+            "begin": begin, "end": end, "bad": data.bad}
 
 
 def utc(t):
@@ -323,20 +380,16 @@ def _path_id(path):
             "around_km": AROUND_KM, "edge_s": EDGE_S}
 
 
-def _saved_stem(path):
+def _saved_stem(path, folder=None, kind="passes"):
     first, last = utc(path["rows"][0]["t"]), utc(path["rows"][-1]["t"])
-    return os.path.join(SAVED, f"passes_{first:%Y%m%d%H}_{last:%Y%m%d%H}")
+    return os.path.join(folder or SAVED, f"{kind}_{first:%Y%m%d%H}_{last:%Y%m%d%H}")
 
 
-def save_passes(path, passes, unknown):
-    """Write the result of find_passes to a new file (_2, _3 ... if the name exists). Returns its path."""
-    times = ("t", "begin", "end")
-    data = {**_path_id(path), "searched": dt.datetime.now(dt.timezone.utc).isoformat(), "unknown": int(unknown),
-            "passes": [{k: v.isoformat() if k in times else v for k, v in p.items() if k != "area"}
-                       for p in passes]}
+def _write_new(stem, data):
+    """Write data to a new file (_2, _3 ... if the name exists). Returns its path."""
     text = json.dumps(data, ensure_ascii=False)
-    os.makedirs(SAVED, exist_ok=True)
-    stem, n = _saved_stem(path), 1
+    os.makedirs(os.path.dirname(stem), exist_ok=True)
+    n = 1
     while True:
         out = f"{stem}_{n}.json" if n > 1 else f"{stem}.json"
         try:
@@ -345,6 +398,15 @@ def save_passes(path, passes, unknown):
             return out
         except FileExistsError:
             n += 1
+
+
+def save_passes(path, passes, unknown):
+    """Write the result of find_passes to a new file (_2, _3 ... if the name exists). Returns its path."""
+    times = ("t", "begin", "end")
+    data = {**_path_id(path), "searched": dt.datetime.now(dt.timezone.utc).isoformat(), "unknown": int(unknown),
+            "passes": [{k: v.isoformat() if k in times else v for k, v in p.items() if k != "area"}
+                       for p in passes]}
+    return _write_new(_saved_stem(path), data)
 
 
 def load_passes(path):
@@ -366,6 +428,86 @@ def load_passes(path):
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return best
+
+
+# ─── saved cyclones ───────────────────────────────────────────────────────────
+def archive_files():
+    """The files the list of saved cyclones is made from."""
+    return sorted(glob.glob(os.path.join(glob.escape(ARCHIVE), "cyclone_*.json"))
+                  + glob.glob(os.path.join(glob.escape(SAVED), "passes_*.json")))
+
+
+def _key(path):
+    return json.dumps(_path_id(path)["path"])
+
+
+def _entry(rows, **more):
+    return {"rows": rows, "low": min(rows, key=lambda r: r["hpa"]), "name": "", "given": None, "path": None, **more}
+
+
+def saved_cyclones():
+    """The saved cyclones in order of time: {"rows", "low": row with the lowest pressure, "name",
+    "given": (lat, lon, time) or None, "path"}. Cyclones that only have a saved list of passes
+    (searched before there was an archive) are there too, with "path" None. Damaged files are passed over."""
+    newest, old = {}, {}
+    for name in archive_files():
+        try:
+            with open(name, encoding="utf-8") as f:
+                d = json.load(f)
+            if os.path.dirname(name) == SAVED:
+                rows = [dict(zip(("t", "lat", "lon", "hpa"), r)) for r in d["path"]]
+                old[_key({"rows": rows})] = _entry(rows)
+                continue
+            path, when = d["path"], dt.datetime.fromisoformat(d["saved"])
+            key = _key(path)
+            if key in newest and when <= newest[key][0]:
+                continue
+            given = (*d["given"][:2], dt.datetime.fromisoformat(d["given"][2])) if d["given"] else None
+            whole = {k: path[k] for k in ("rows", "start", "km", "begin", "end")} if path.get("begin") else None
+            newest[key] = when, None if d["removed"] else _entry(
+                path["rows"], name=str(d["name"]), given=given, path=whole and {**whole, "bad": []})
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            continue
+    found = [e for _, e in newest.values() if e] + [e for k, e in old.items() if k not in newest]
+    return sorted(found, key=lambda e: (e["rows"][0]["t"], e["rows"][-1]["t"]))
+
+
+def _archive(path, name, given, removed):
+    return _write_new(_saved_stem(path, ARCHIVE, "cyclone"), {
+        "saved": dt.datetime.now(dt.timezone.utc).isoformat(), "removed": removed, "name": name,
+        "given": given and [float(given[0]), float(given[1]), given[2].isoformat()],
+        "path": {k: v for k, v in path.items() if k != "bad"}})
+
+
+def save_cyclone(path, name, given):
+    """Put an accepted path on the list. Nothing is written if it is there already and has no new name."""
+    key = _key(path)
+    for e in saved_cyclones():
+        if e["path"] and _key(e) == key and name in ("", e["name"]):
+            return None
+    return _archive(path, name, given, False)
+
+
+def remove_cyclone(entry):
+    """Take a cyclone off the list: a new file says so. All data stay."""
+    return _archive(entry["path"] or {"rows": entry["rows"]}, entry["name"], entry["given"], True)
+
+
+def saved_path(entry, names):
+    """The path of a saved cyclone. If only its hours and places were kept, it is followed again in the
+    ERA5 files; if that does not give the same path, the kept hours are used, without second centres."""
+    if entry["path"]:
+        return entry["path"]
+    rows = entry["rows"]
+    for r in (entry["low"], rows[len(rows) // 2], rows[0]):
+        try:
+            path = follow(names, r["lat"], r["lon"], utc(r["t"]))
+        except (NoPath, OSError, KeyError, ValueError):
+            continue
+        if _key(path) == _key(entry):
+            return path
+    return {"rows": [{**r, "near": None} for r in rows], "start": rows.index(entry["low"]), "km": 0.0,
+            "begin": "kept", "end": "kept", "bad": []}
 
 
 def base_map(ax, mid, middle, half, label=None):
@@ -396,8 +538,8 @@ def base_map(ax, mid, middle, half, label=None):
     ax.plot(sx, sy, color="#333333", lw=0.9, zorder=2, label=label)
 
 
-def draw_path(path, T):
-    """Map of the path with the shoreline. T: the texts (map_* keys). Returns the figure."""
+def draw_path(path, T, dots="cy_hourly"):
+    """Map of the path with the shoreline. T: the texts; dots: the text for the centres. Returns the figure."""
     rows = path["rows"]
     lat, lon = np.array([r["lat"] for r in rows]), np.array([r["lon"] for r in rows])
     lon = np.degrees(np.unwrap(np.radians(lon)))                  # across the 180 meridian
@@ -412,7 +554,7 @@ def draw_path(path, T):
     base_map(ax, mid, (x0, y0), half, T["cy_shore"])
 
     ax.plot(x, y, "-", color="#C2185B", lw=1.6, zorder=3)
-    ax.plot(x, y, "o", color="#C2185B", ms=3.5, zorder=3, label=T["cy_hourly"])
+    ax.plot(x, y, "o", color="#C2185B", ms=3.5, zorder=3, label=T[dots])
     s = path["start"]
     ax.plot(x[s], y[s], "*", ms=17, mfc="#FF8F00", mec="black", zorder=5, label=T["cy_start"])
     low = int(np.argmin([r["hpa"] for r in rows]))

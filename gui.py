@@ -5,7 +5,9 @@ Run from the project folder:
 (without --server.address localhost other computers could open it; it then refuses to work)
 
 Only the pair search and the search for passes over a cyclone (JAXA catalogue), the GMI
-search (JAXA or NASA catalogue) and the Download tab (catalogue and SFTP) use the internet;
+search (JAXA or NASA catalogue), the Download tab (catalogue and SFTP) and the download buttons
+in the Cyclone tab (they start era5_get.py, jra3q_get.py and himawari_get.py, files in data/era5,
+data/jra3q and data/himawari) use the internet;
 the rest only reads files already in the folder. Files written: a new CSV after each pair or GMI search,
 a new file in data/cyclone_passes after each search for passes over a cyclone, a map or cyclone PNG on
 request, and the downloaded areas in data/amsr3_subsets, data/amsr2_subsets or data/gmi_subsets. Data and results are looked for in their subfolders (see paths.py) and at
@@ -21,6 +23,8 @@ import json
 import math
 import os
 import re
+import subprocess
+import sys
 import threading
 import time
 
@@ -36,6 +40,7 @@ import cyclone
 import cyclone_map
 import era5_get
 import gmi_map
+import jra3q_get
 import pass_preview
 import paths
 import subset_map
@@ -145,13 +150,44 @@ def _show_stop(kind, detail):
             st.code(detail, language=None)
 
 
+def _result_maps(res):
+    """The area files of a finished download that the Map tab can draw, in time order: the new ones
+    and those that were already there."""
+    names = []
+    for r in sorted(res["passes"], key=lambda r: r["pass"]["t"]):
+        for path in [*r["files"], *r["have"].values()]:
+            name = os.path.relpath(path, HERE)
+            if name.endswith(".nc") and name not in names and os.path.exists(path):
+                names.append(name)
+    return names
+
+
+def _show_map(names, i):
+    """Open the Map tab with the area file names[i] and all its channels, and draw it. The other
+    names can then be reached there with "Previous" and "Next"."""
+    m, got = re.search(subset_map.NAME, os.path.basename(names[i])), subset_info(names[i])
+    if m:
+        if st.session_state.get("_box_of"):      # borders changed by hand: take those of the file again
+            st.session_state["_box_of"] = "?"
+        st.session_state.update({
+            "map_inst": [row[2] for row in MAP_INST].index(m[1]), f"map_nc_{m[1]}": names[i],
+            **{f"map_ch_{names[i]}_{ch}": True for ch, _ in (got[0] if got else ())},
+            "_map_group": names, "_map_go": True, "_tab_idx": _tab_labels.index(L["tab_map"])})
+
+
 def _show_result(res):
     """Summary, then one line per reason with the passes it concerns, then details."""
+    if res["left"]:
+        st.info(L["get_cancelled"](res["left"]))
     by = {"written": [], "have": [], "skipped": [], "failed": []}
     for r in res["passes"]:
         by[r["status"]].append(r)
     (st.success if by["written"] or by["have"] else st.info)(L["get_result"](
         len(by["written"]), len(by["have"]), len(by["skipped"]), len(by["failed"]), res["mb"]))
+    maps = _result_maps(res)
+    if maps:
+        st.button(L["get_show"](len(maps)), key="get_show_map", on_click=_show_map, args=(maps, 0),
+                  help=L["get_show_help"] if len(maps) > 1 else None)
     there = [f"- {r['pass']['t']:%Y-%m-%d %H:%M}: {L['ghz_list'](names)} — `{name}`"
              for r in res["passes"] for names, name in amsr3_get.have_text(r["have"])]
     if there:
@@ -190,6 +226,56 @@ def _show_kept(tab):
         _show_stop(*args)
     elif what:
         st.success(L[what](*args))
+
+
+# The download runs in a thread of its own: the page stays free, and "Cancel" can stop it.
+def _get_start(user, key, *what):
+    if "_get_job" in st.session_state:           # one at a time
+        return
+    run = st.session_state["_get_job"] = {"job": amsr3_get.Job(), "began": time.time(), "login": (user, key)}
+    area, chans, cover, chosen, inst, out_dir = what
+
+    def work():
+        amsr3_get._thread.job = run["job"]       # its messages go to the box in the page
+        try:
+            run["end"] = "result", amsr3_get.run(user, key, area, list(chans), cover, list(chosen), inst,
+                                                 out_dir, job=run["job"])
+        except amsr3_get.GetError as e:          # nothing could be done at all
+            run["end"] = "stop", e.kind, e.detail
+        except BaseException as e:               # not foreseen: still say what happened
+            run["end"] = "stop", "other", f"{type(e).__name__}: {e}"
+
+    run["thread"] = threading.Thread(target=work, daemon=True)
+    run["thread"].start()
+
+
+def _get_finished(search_id):
+    """If the download has ended: keep its result for the message."""
+    run = st.session_state.get("_get_job")
+    if run and not run["thread"].is_alive():
+        del st.session_state["_get_job"]
+        if run["end"][0] == "result" and run["end"][1]["login"]:    # there was a login, and it worked
+            save_login(*run["login"])
+        st.session_state["_get_id"] = search_id  # a message about this download is never out of date
+        _keep("get", *run["end"])
+
+
+@st.fragment(run_every=1)
+def _get_progress():
+    """What the download is doing now, and "Cancel"; only this box is drawn again every second."""
+    run = st.session_state.get("_get_job")
+    if not run:
+        return
+    if not run["thread"].is_alive():
+        st.rerun()                               # the whole page: shows the result
+    with st.container(border=True):
+        c1, c2 = st.columns([3, 1], vertical_alignment="center")
+        off = run["job"].cancelled()
+        gone = int(time.time() - run["began"])
+        c1.markdown(f"**{L['get_stopping'] if off else L['get_running']}** {gone // 60}:{gone % 60:02d}")
+        c2.button(L["cy_cancel"], key="get_cancel", on_click=run["job"].cancel, disabled=off, width="stretch")
+        st.code("\n".join(run["job"].lines[-15:]) or "…", language=None)
+        st.caption(L["get_cancel_help"])
 
 
 def _tick_all(tab, on):
@@ -260,6 +346,13 @@ def area_inputs(prefix):
         return None
 
 
+def _job_stop(job):
+    """Stop a download for the picture of the cyclone, with the commands that still wait."""
+    job["cancelled"] = True
+    if job["proc"] and job["proc"].poll() is None:
+        job["proc"].kill()
+
+
 # The browser remembers these choices by their label. When the labels change (other
 # language, other instrument), the old label fits none of the new ones and the choice
 # is lost, so the choice itself is set again.
@@ -314,6 +407,10 @@ with st.sidebar:
         st.warning(L["shutting"])
         st.iframe(CLOSE_TAB, height=1)  # runs the script; 0 is refused, 1 pixel is not seen
         time.sleep(1)  # let the message and the script reach the browser
+        for run in st.session_state.get("_cy_load", {}).get("runs", {}).values():
+            run["proc"].kill()  # no download goes on unseen
+        for job in st.session_state.get("_cm_jobs", {}).values():
+            _job_stop(job)
         os._exit(0)    # stops the program (same as Lerma)
 
 
@@ -594,7 +691,24 @@ with tab_map:
         S = cs.number_input(L["south"], step=0.1, format="%.2f", key="box_s")
         N = cn.number_input(L["north"], step=0.1, format="%.2f", key="box_n")
 
-        if st.button(L["draw"], type="primary", key="map_draw", disabled=not chans):
+        go = st.session_state.pop("_map_go", False)      # sent here by "Show the map", "Previous", "Next"
+        if go and not chans:                             # damaged file: no old map under its message
+            for k in ("_map", "_depth"):
+                if k in st.session_state:
+                    plt.close(st.session_state.pop(k)[0])
+            for k in ("_map_png", "_depth_png"):
+                st.session_state.pop(k, None)
+        draw = st.button(L["draw"], type="primary", key="map_draw", disabled=not chans)
+        group = [n for n in st.session_state.get("_map_group", []) if n in ncs]
+        if nc in group and len(group) > 1:               # several files of one download
+            i = group.index(nc)
+            c1, c2, c3 = st.columns([1, 1, 2], vertical_alignment="center")
+            c1.button(L["map_prev"], key="map_prev", on_click=_show_map, args=(group, i - 1),
+                      disabled=i == 0, width="stretch")
+            c2.button(L["map_next"], key="map_next", on_click=_show_map, args=(group, i + 1),
+                      disabled=i == len(group) - 1, width="stretch")
+            c3.markdown(L["map_group"](i + 1, len(group)))
+        if draw or (go and chans):
             if not (W < E and S < N):
                 st.error(L["box_bad"])
             else:
@@ -728,15 +842,40 @@ def _folder_state(folder):
         return []
 
 
+def _leave_short(back):
+    """Out of the short form of the Download tab: back to the cyclone, or to all the settings."""
+    st.session_state["_get_short"] = False
+    if back:
+        st.session_state["_tab_idx"] = _tab_labels.index(L["tab_cyclone"])
+
+
 with tab_get:
-    st.caption(L["get_help"])
-    inst_key = st.selectbox(L["get_inst"], list(amsr3_get.INSTRUMENTS), key="get_inst",
-                            format_func=lambda k: amsr3_get.INSTRUMENTS[k]["label"])
-    inst = amsr3_get.INSTRUMENTS[inst_key]
-    d0, d1 = date_inputs("get", dt.date(2025, 9, 18), dt.date(2025, 9, 18))
-    area = area_inputs("get")
-    st.session_state.setdefault("get_cover", 90)
-    cover = st.slider(L["get_cover"], 5, 100, step=5, key="get_cover")
+    kept = st.session_state.get("_get_found")
+    # short form: one pass sent from the Cyclone tab, only what matters for it
+    short = bool(st.session_state.get("_get_short") and kept
+                 and kept[1] is st.session_state.get("_get_from_cyclone"))
+    if short:
+        for k in ("get_inst", "get_d0", "get_d1", "get_form", "get_lon", "get_lat", "get_r", "get_cover",
+                  "get_user", "get_keyfile"):      # fields that are not shown lose their value otherwise
+            if k in st.session_state:
+                st.session_state[k] = st.session_state[k]
+        inst_key, d0, d1 = (st.session_state[k] for k in ("get_inst", "get_d0", "get_d1"))
+        inst, cover = amsr3_get.INSTRUMENTS[inst_key], st.session_state["get_cover"]
+        lon, lat, r = (st.session_state[k] for k in ("get_lon", "get_lat", "get_r"))
+        area = amsr3_get.Area(circle=(lon, lat, r))
+        st.info(L["get_short"](inst_key, f"{kept[1][0]['t']:%d.%m.%Y %H:%M}", lat, lon, r))
+        c1, c2, _ = st.columns([1, 1, 2])
+        c1.button(L["get_back"], key="get_back", on_click=_leave_short, args=(True,), width="stretch")
+        c2.button(L["get_all"], key="get_all_settings", on_click=_leave_short, args=(False,), width="stretch")
+    else:
+        st.caption(L["get_help"])
+        inst_key = st.selectbox(L["get_inst"], list(amsr3_get.INSTRUMENTS), key="get_inst",
+                                format_func=lambda k: amsr3_get.INSTRUMENTS[k]["label"])
+        inst = amsr3_get.INSTRUMENTS[inst_key]
+        d0, d1 = date_inputs("get", dt.date(2025, 9, 18), dt.date(2025, 9, 18))
+        area = area_inputs("get")
+        st.session_state.setdefault("get_cover", 90)
+        cover = st.slider(L["get_cover"], 5, 100, step=5, key="get_cover")
     st.session_state.setdefault(f"get_chans_{inst_key}", list(inst["default"]))
     chans = st.multiselect(L["get_chans"], list(inst["channels"]),
                            format_func=L["ghz"], key=f"get_chans_{inst_key}")
@@ -744,22 +883,28 @@ with tab_get:
         st.caption(L[f"get_{inst_key.lower()}"])
     if "get_user" not in st.session_state:       # page just opened: fill in the last login that worked
         st.session_state["get_user"], st.session_state["get_keyfile"] = load_login()
-    cu, ck = st.columns(2)
-    user = cu.text_input(L["get_user"], key="get_user")
-    keyfile = ck.text_input(L["get_key"], help=L["get_key_help"], key="get_keyfile")
-    keyfile = keyfile.strip().strip('"')  # Windows "Copy as path" adds quotes
+    user, keyfile = st.session_state["get_user"], st.session_state["get_keyfile"]
+    # hidden in the short form if they are the saved ones and the last try did not fail
+    if not (short and user and keyfile and (user, keyfile) == load_login()
+            and st.session_state.get("_msg_get", ("",))[0] != "stop"):
+        cu, ck = st.columns(2)
+        user = cu.text_input(L["get_user"], key="get_user")
+        keyfile = ck.text_input(L["get_key"], help=L["get_key_help"], key="get_keyfile")
+        keyfile = keyfile.strip().strip('"')  # Windows "Copy as path" adds quotes
     out_dir = inst["out"]
-    st.caption(L["get_out"](out_dir))
+    if not short:
+        st.caption(L["get_out"](out_dir))
 
     if d1 < d0:
         st.error(L["get_bad_dates"])
     ok = area is not None and d1 >= d0
     search_id = (inst_key, d0, d1, area.text() if area else "")
+    _get_finished(search_id)
     if st.session_state.get("_get_id") != search_id:  # other settings: the old message is out of date
         st.session_state["_get_id"] = search_id
         st.session_state.pop("_msg_get", None)
 
-    if st.button(L["get_search"], disabled=not ok, key="get_search_btn"):
+    if not short and st.button(L["get_search"], disabled=not ok, key="get_search_btn"):
         st.session_state.pop("_msg_get", None)
         start = dt.datetime(d0.year, d0.month, d0.day, tzinfo=dt.timezone.utc)
         end = dt.datetime(d1.year, d1.month, d1.day, tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
@@ -781,33 +926,35 @@ with tab_get:
         st.info(L["get_research"])
     elif found:
         _, passes, maps = found
-        if passes and passes is st.session_state.get("_get_from_cyclone"):
+        if not short and passes and passes is st.session_state.get("_get_from_cyclone"):
             st.info(L["get_from_cy"](inst_key, passes[0]["t"].strftime("%d.%m.%Y %H:%M")))
         if not passes:
             st.info(L["get_none"])
         else:
-            st.markdown(L["get_found"](len(passes)))
-            st.caption(L["get_maps"] if maps else L["get_no_maps"])
-            up, down = ((L["asc"], L["desc"]) if inst_key == "GMI"   # GMI passes at any hour
-                        else (L["pass_day"], L["pass_night"]))
-            cols = L["get_cols"]
-            buttons = st.container()             # filled below, when the ticks are known
-            table = st.data_editor(pd.DataFrame({
-                "tick": _first_ticks("get", len(passes)),
-                "map": maps or [None] * len(passes),
-                "time": [p["t"].strftime("%Y-%m-%d %H:%M") for p in passes],
-                "pass": [up if p["dir"] == "A" else down for p in passes],
-                "file": [p["id"] for p in passes]}),
-                column_config={
-                    "tick": st.column_config.CheckboxColumn(cols["tick"]),
-                    "map": st.column_config.ImageColumn(cols["map"], width=140 if maps else None),
-                    **{k: st.column_config.TextColumn(cols[k]) for k in ("time", "pass", "file")}},
-                disabled=["map", "time", "pass", "file"], hide_index=True, width="stretch",
-                row_height=100 if maps else None,
-                key=f"get_ticks_{st.session_state['_get_n']}")   # new search: all ticked again
-            _tick_buttons(buttons, "get", table["tick"])
-            chosen = [p for p, t in zip(passes, table["tick"]) if t]
-            st.caption(L["get_ticked"](len(chosen), len(passes)))
+            chosen = passes                      # short form: the one pass, without the list
+            if not short:
+                st.markdown(L["get_found"](len(passes)))
+                st.caption(L["get_maps"] if maps else L["get_no_maps"])
+                up, down = ((L["asc"], L["desc"]) if inst_key == "GMI"   # GMI passes at any hour
+                            else (L["pass_day"], L["pass_night"]))
+                cols = L["get_cols"]
+                buttons = st.container()             # filled below, when the ticks are known
+                table = st.data_editor(pd.DataFrame({
+                    "tick": _first_ticks("get", len(passes)),
+                    "map": maps or [None] * len(passes),
+                    "time": [p["t"].strftime("%Y-%m-%d %H:%M") for p in passes],
+                    "pass": [up if p["dir"] == "A" else down for p in passes],
+                    "file": [p["id"] for p in passes]}),
+                    column_config={
+                        "tick": st.column_config.CheckboxColumn(cols["tick"]),
+                        "map": st.column_config.ImageColumn(cols["map"], width=140 if maps else None),
+                        **{k: st.column_config.TextColumn(cols[k]) for k in ("time", "pass", "file")}},
+                    disabled=["map", "time", "pass", "file"], hide_index=True, width="stretch",
+                    row_height=100 if maps else None,
+                    key=f"get_ticks_{st.session_state['_get_n']}")   # new search: all ticked again
+                _tick_buttons(buttons, "get", table["tick"])
+                chosen = [p for p, t in zip(passes, table["tick"]) if t]
+                st.caption(L["get_ticked"](len(chosen), len(passes)))
             if chosen and chans:
                 todo = _missing(inst_key, area.text(), chans, [(p["id"], p["dir"]) for p in chosen],
                                 _folder_state(out_dir), chosen, area)
@@ -819,45 +966,334 @@ with tab_get:
                                            amsr3_get.MAX_PASS_MB))
             ready = bool(user and keyfile and chans and chosen)
             if not ready:
-                st.caption(L["get_need"])
-            if st.button(L["get_go"], type="primary", disabled=not ready, key="get_go_btn"):
+                st.caption(L["get_need_short" if short else "get_need"])
+            if st.button(L["get_go"], type="primary", key="get_go_btn",
+                         disabled=not ready or "_get_job" in st.session_state):
                 st.session_state.pop("_msg_get", None)
-                with st.spinner(L["get_running"]):
-                    try:
-                        with contextlib.redirect_stdout(_LiveLog(st.empty())):
-                            res = amsr3_get.run(user, keyfile, area, chans, cover, chosen,
-                                                inst, out_dir)
-                        if res["login"]:             # there was a login, and it worked
-                            save_login(user, keyfile)
-                        _keep("get", "result", res)
-                    except amsr3_get.GetError as e:  # nothing could be done at all
-                        _keep("get", "stop", e.kind, e.detail)
-                    except Exception as e:           # not foreseen: still say what happened
-                        _keep("get", "stop", "other", f"{type(e).__name__}: {e}")
+                _get_start(user, keyfile, area, chans, cover, chosen, inst, out_dir)
+                st.rerun()                       # the button is now off, the progress is shown
+    if "_get_job" in st.session_state:
+        _get_progress()
     _show_kept("get")
 
 # ─── Cyclone ──────────────────────────────────────────────────────────────────
 
 
+def _load_one(script, args):
+    """Start a download program of its own: the page stays free, and "Cancel" can stop it."""
+    proc = subprocess.Popen(
+        [sys.executable, "-u", os.path.join(HERE, script), *args], cwd=HERE,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        encoding="utf-8", errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    lines = []
+
+    def read():
+        for line in proc.stdout:                 # a progress bar sends its line again and again
+            if line.strip():
+                if lines and "%|" in line and "%|" in lines[-1]:
+                    lines.pop()
+                lines.append(line.rstrip())
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    return {"proc": proc, "reader": reader, "lines": lines}
+
+
+def _load_start(at, commands):
+    """Start the downloads for this place and time together. commands: {source: (script, arguments)}."""
+    if "_cy_load" in st.session_state:           # one at a time; also a second click
+        return
+    runs, ended = {}, {}
+    for source, command in commands.items():
+        try:
+            runs[source] = _load_one(*command)
+        except OSError as e:
+            ended[source] = "other", f"{type(e).__name__}: {e}"
+    st.session_state["_cy_ended"] = ended
+    if runs:
+        st.session_state["_cy_load"] = {"at": at, "began": time.time(), "runs": runs}
+
+
+def _load_cancel():
+    for run in st.session_state.get("_cy_load", {}).get("runs", {}).values():
+        if run["proc"].poll() is None:           # a click that comes too late changes nothing
+            run["proc"].kill()
+            run["cancelled"] = True
+
+
+def _load_why(known, text):
+    """Kind of the failure, from what the download program printed. known: the kinds that have a text."""
+    low = text.lower()
+    for kind, signs in (("library", ("cdsapi is missing",)),
+                        ("key", ("configuration file", "401 client", "authentication failed")),
+                        ("big", ("not downloaded: larger than",)),
+                        ("late", ("none of the data you have requested is available",
+                                  "file(s) not found")),
+                        ("licence", ("licences not accepted", "licence not accepted")),
+                        ("net", ("could not connect", "connection", "timed out", "getaddrinfo",
+                                 "max retries", "did not arrive"))):
+        if any(s in low for s in signs) and kind in known:
+            return kind
+    return "other"
+
+
+def _load_finished():
+    """Remember how the downloads that have ended went. Returns their sources and the place and time."""
+    load = st.session_state.get("_cy_load")
+    if not load:
+        return [], None
+    over = [s for s, run in load["runs"].items() if run["proc"].poll() is not None]
+    for source in over:
+        run = load["runs"].pop(source)
+        run["reader"].join(5)                    # the last lines
+        text = "\n".join(run["lines"])
+        st.session_state["_cy_ended"][source] = (
+            ("cancelled", "") if run.get("cancelled")
+            else (_load_why(L["cy_load_why"][source], text), text) if run["proc"].returncode else ("done", ""))
+    if not load["runs"]:
+        del st.session_state["_cy_load"]
+    return over, load["at"]
+
+
+def _load_stage(source, lines):
+    text = "\n".join(lines)
+    if source == "jma":                          # one line for each file that is dealt with
+        todo = re.search(r"To download: (\d+) files", text)
+        done = text.count("Written: ") + text.count("NOT FOUND")
+        return L["cy_jma_stage"](min(done + 1, int(todo[1])), int(todo[1])) if todo else L["cy_jma_start"]
+    return L["cy_era5_stage"][
+        "load" if "Real size:" in text else "prepare" if "updated to running" in text
+        else "queue" if "updated to accepted" in text else "start"]
+
+
+@st.fragment(run_every=1)
+def _load_progress():
+    """What the downloads are doing now; only this part of the page is drawn again every second."""
+    load = st.session_state.get("_cy_load")
+    if not load:
+        return
+    if any(run["proc"].poll() is not None for run in load["runs"].values()):
+        st.rerun()                               # the whole page: shows the result
+    with st.container(border=True):
+        for source, run in load["runs"].items():
+            st.markdown(_load_stage(source, list(run["lines"])))
+        gone = int(time.time() - load["began"])
+        st.caption(L["cy_load_time"](f"{gone // 60}:{gone % 60:02d}"))
+        st.button(L["cy_cancel"], key="cy_load_cancel", on_click=_load_cancel)
+        with st.expander(L["get_details"], expanded=False, key="cy_load_log"):
+            for run in load["runs"].values():
+                st.code("\n".join(run["lines"][-15:]) or "…", language=None)
+
+
+def _load_result():
+    """How the last downloads ended; stays until the next one or the next "Follow"."""
+    ended = st.session_state.get("_cy_ended", {})
+    done = [s for s, (kind, _) in ended.items() if kind == "done"]
+    if done:
+        st.success(" ".join(L["cy_load_done"][s] for s in done))
+    if any(kind == "cancelled" for kind, _ in ended.values()):
+        st.info(L["cy_load_cancelled"])
+    for source, (kind, detail) in ended.items():
+        if kind not in ("done", "cancelled"):
+            (st.error if source == "era5" else st.warning)(L["cy_load_why"][source][kind])
+            with st.expander(L["get_details"], expanded=False, key=f"cy_why_{source}"):
+                st.code(detail, language=None)
+
+
+# Downloads for the picture: one for each button, side by side, each with its own progress and "Cancel".
+def _job_start(source, t, commands):
+    """Run the commands [(script, arguments)] one after the other for the picture of the pass at t."""
+    jobs = st.session_state.setdefault("_cm_jobs", {})
+    if source in jobs:                           # a second click
+        return
+    st.session_state.setdefault("_cm_ended", {}).pop(source, None)
+    job = jobs[source] = {"t": t, "began": time.time(), "count": len(commands), "n": 0, "proc": None,
+                          "lines": [], "log": [], "cancelled": False, "failed": False}
+
+    def work():
+        for n, command in enumerate(commands, 1):
+            if job["cancelled"]:
+                return
+            try:
+                run = _load_one(*command)
+            except OSError as e:
+                job["log"].append(f"{type(e).__name__}: {e}")
+                job["failed"] = True
+                return
+            job.update(proc=run["proc"], lines=run["lines"], n=n)
+            if job["cancelled"]:                 # "Cancel" came while the program was starting
+                run["proc"].kill()
+            code = run["proc"].wait()
+            run["reader"].join(5)                # the last lines
+            job["log"] += run["lines"]
+            job["lines"] = []
+            if code:
+                job["failed"] = True
+                return
+
+    job["thread"] = threading.Thread(target=work, daemon=True)
+    job["thread"].start()
+
+
+def _job_stage(source, job):
+    lines = list(job["lines"])
+    if source == "small":
+        part = L["cm_job_part"](job["n"], job["count"]) if job["n"] and job["count"] > 1 else ""
+        return _load_stage("era5", lines) + part
+    todo = re.search(r"To download: (\d+) files", "\n".join(lines))
+    done = sum(line.startswith("Written: ") for line in lines)
+    return L["cm_job_stage"](source, min(done + 1, int(todo[1])) if todo else 0, int(todo[1]) if todo else 0)
+
+
+@st.fragment(run_every=1)
+def _job_progress(source):
+    """What this download is doing now; only this box is drawn again every second."""
+    job = st.session_state.get("_cm_jobs", {}).get(source)
+    if not job:
+        return
+    if not job["thread"].is_alive():
+        st.rerun()                               # the whole page: shows the result
+    with st.container(border=True):
+        st.markdown(_job_stage(source, job))
+        gone = int(time.time() - job["began"])
+        st.caption(L["cm_job_time"](cyclone.utc(round(job["t"] / 60) * 60), f"{gone // 60}:{gone % 60:02d}"))
+        st.button(L["cy_cancel"], key=f"cm_cancel_{source}", on_click=_job_stop, args=(job,))
+        with st.expander(L["get_details"], expanded=False, key=f"cm_log_{source}"):
+            st.code("\n".join((job["log"] + job["lines"])[-15:]) or "…", language=None)
+
+
+def _jobs_finished():
+    """Remember how the downloads that have ended went. Returns the times of the passes with new files."""
+    jobs, fresh = st.session_state.get("_cm_jobs", {}), set()
+    for source in [s for s, job in jobs.items() if not job["thread"].is_alive()]:
+        job = jobs.pop(source)
+        text = "\n".join(job["log"])
+        kind = ("cancelled" if job["cancelled"] and (job["failed"] or job["n"] < job["count"])
+                else _load_why(L["cm_job_why"][source], text) if job["failed"] else "done")
+        st.session_state.setdefault("_cm_ended", {})[source] = kind, text, job["t"]
+        if kind == "done" or "Written: " in text:
+            fresh.add(job["t"])
+    return fresh
+
+
+def _job_result(source, t):
+    """How the last download for this pass ended; stays until the next one or the next picture."""
+    kind, text, at = st.session_state.get("_cm_ended", {}).get(source, ("", "", None))
+    if at != t:
+        return
+    if kind == "done":
+        st.success(L["cm_job_done"][source])
+    elif kind == "cancelled":
+        st.info(L["cy_load_cancelled"])
+    else:
+        st.warning(L["cm_job_why"][source][kind])
+        with st.expander(L["get_details"], expanded=False, key=f"cm_why_{source}"):
+            st.code(text, language=None)
+
+
+def _job_button(source, mb, t, commands):
+    st.button(L["cm_job_load"](source, mb), key=f"cm_load_{source}", on_click=_job_start,
+              args=(source, t, commands))
+
+
 def _need_pressure(lat, lon, when):
-    """What to download when there is no pressure for this place and hour: size and command."""
+    """What to download when there is no pressure for this place and hour: size, button and commands."""
     west, east = lon - 30, lon + 30
     if west < -180:                    # across the 180 meridian: E above 180, as era5_get.py needs
         west, east = west + 360, east + 360
     south, north = max(lat - 20, -90), min(lat + 20, 90)
     first, last = when.date() - dt.timedelta(days=1), when.date() + dt.timedelta(days=1)
+    jma = ["--start", str(first), "--end", str(last)]
+    jma_mb = len(jra3q_get.missing(jra3q_get.times(first, last))) * jra3q_get.FILE_MB
     if first.month != when.month:       # an order holds days of one calendar month
         first = when.date()
     if last.month != when.month:
         last = when.date()
     mb = era5_get.estimate_mb(era5_get.make_request([west, east, south, north], first, last))
-    st.warning(L["cy_need"](mb))
-    st.code(f"{PYTHON} era5_get.py --box {west:g} {east:g} {south:g} {north:g} "
-            f"--start {first} --end {last}", language=None)
+    st.warning(L["cy_need"](mb, jma_mb))
+    era5 = ["--box", *(f"{v:g}" for v in (west, east, south, north)),
+            "--start", str(first), "--end", str(last)]
+    commands = {"era5": ("era5_get.py", era5), "jma": ("jra3q_get.py", jma)}
+    busy = "_cy_load" in st.session_state        # for another place
+    st.button(L["cy_load"], type="primary", key="cy_load_btn", on_click=_load_start,
+              args=((lat, lon, when), commands), disabled=busy, help=L["cy_load_busy"] if busy else None)
+    with st.expander(L["cy_by_hand"], expanded=False):
+        st.caption(L["cy_by_hand_help"])
+        st.code("\n".join(f"{PYTHON} {script} {' '.join(args)}" for script, args in commands.values()),
+                language=None)
 
 
-def _layer_missing(name, kind, detail):
-    """Why a layer is not in the picture, and how to get its data. Nothing is downloaded here."""
+def _find_first(cy):
+    """While there is no ERA5 path: a first path from the JMA files in the folder, if they are there."""
+    cy.pop("first", None)
+    names = [os.path.join(HERE, n) for n in files("anl_surf125.*", "jra3q")]
+    try:
+        cy["first"] = {"path": cyclone.first_path(names, *cy["at"])}
+    except cyclone.NoPath as e:
+        if e.kind == "no_centre":
+            cy["first"] = {"stop": e.kind}
+    except ImportError:
+        cy["first"] = {"stop": "library"}
+
+
+def _show_first(first):
+    st.markdown(f"#### {L['cy_first']}")
+    if first.get("stop") == "library":
+        st.info(L["cm_library"])
+        st.code(f"{PYTHON} -m pip install eccodes", language=None)
+    elif first.get("stop"):
+        st.info(L["cy_first_none"](cyclone.START_KM))
+    else:
+        rows, start = first["path"]["rows"], first["path"]["start"]
+        st.info(L["cy_first_help"])
+        st.markdown(L["cy_first_found"](len(rows), f"{cyclone.utc(rows[start]['t']):%d.%m.%Y %H:%M}",
+                                        first["path"]["km"]))
+        _show_path(first, "cy_6hourly", L["cy_first_note"])
+
+
+def _show_path(cy, dots, note):
+    """Begin and end, map and table of the path cy["path"]."""
+    path, rows = cy["path"], cy["path"]["rows"]
+    st.markdown("\n".join(f"- {L[side](cyclone.utc(r['t']).strftime('%d.%m.%Y %H:%M'), L['cy_why'][why])}"
+                          for side, r, why in (("cy_begin", rows[0], path["begin"]),
+                                               ("cy_end", rows[-1], path["end"]))))
+    if path["bad"]:
+        st.warning(L["cy_bad"](", ".join(os.path.basename(n) for n in path["bad"])))
+    if cy.get("lang") != _L:        # drawn once per language
+        cy["png"], cy["lang"] = amsr3_map.png_bytes(cyclone.draw_path(path, L, dots), dpi=130), _L
+    c1, c2 = st.columns([3, 2])
+    c1.image(cy["png"], width="stretch")
+    cols = L["cy_cols"]
+    c2.dataframe(pd.DataFrame({
+        cols["time"]: [f"{cyclone.utc(r['t']):%Y-%m-%d %H:%M}" for r in rows],
+        cols["lat"]: [f"{r['lat']:.2f}" for r in rows],
+        cols["lon"]: [f"{(r['lon'] + 180) % 360 - 180:.2f}" for r in rows],
+        cols["hpa"]: [f"{r['hpa']:.1f}" for r in rows],
+        cols["near"]: [L["cy_near"](*r["near"][:2]) if r["near"] else ""
+                       for r in rows]}), hide_index=True, width="stretch",
+        height=min(640, 38 + 35 * len(rows)))
+    st.caption(note)
+
+
+def _follow(lat, lon, when):
+    """Follow the centre from this place and time; the result stays for the next redraws."""
+    st.session_state.pop("_cyclone", None)
+    try:
+        with st.spinner(L["cy_running"]):
+            path = cyclone.follow([os.path.join(HERE, n) for n in files("era5_*.nc", "era5")],
+                                  lat, lon, when)
+        st.session_state["_cyclone"] = {"path": path, "given": (lat, lon, when)}
+    except cyclone.NoPath as e:
+        cy = st.session_state["_cyclone"] = {"stop": e.kind, "at": (lat, lon, when)}
+        if e.kind == "no_data":
+            _find_first(cy)
+    except (OSError, KeyError, ValueError) as e:     # damaged or unexpected file
+        st.session_state["_cyclone"] = {"stop": "file", "detail": f"{type(e).__name__}: {e}"}
+
+
+def _layer_missing(name, kind, detail, t):
+    """Why a layer is not in the picture, and how to get its data. A button downloads only when pressed."""
     if kind == "bad":
         st.warning(L["cm_bad"](L["cm_layers"][name]))
         with st.expander(L["get_details"], expanded=False):
@@ -869,19 +1305,19 @@ def _layer_missing(name, kind, detail):
     elif name == "clouds":                       # no image, or some strips are missing
         start, strips = detail
         st.info(L["cm_no_clouds"](kind == "part", 2 * len(strips)))
-        st.code(f'{PYTHON} himawari_get.py --time "{cyclone.utc(start):%Y-%m-%d %H:%M}" --strips '
-                + " ".join(map(str, strips)), language=None)
+        _job_button("clouds", 2 * len(strips), t, [("himawari_get.py", [
+            "--time", f"{cyclone.utc(start):%Y-%m-%d %H:%M}", "--strips", *map(str, strips)])])
     elif name == "jma":
         when = cyclone.utc(detail)
         st.info(L["cm_no_jma"])
-        st.code(f"https://osdf-director.osg-htc.org/ncar/gdex/d640001/anl_surf125/{when:%Y%m}/"
-                f"anl_surf125.{when:%Y%m%d%H}", language=None)
+        _job_button("jma", jra3q_get.FILE_MB, t, [("jra3q_get.py", [
+            "--start", f"{when:%Y-%m-%d}", "--hours", str(when.hour)])])
     else:
         st.info(L[f"cm_no_{name}"])
 
 
 def _small_missing(pic):
-    """Which small maps have no data, and the commands that download them. Nothing is downloaded here."""
+    """Which small maps have no data, and the button that downloads them."""
     need = {}
     for name, kind, detail in pic["missing"]:
         if kind == "bad":
@@ -896,19 +1332,19 @@ def _small_missing(pic):
                 if name not in order["maps"]:
                     order["maps"].append(name)
                     order["names"] += [n for n in ["rain" if rain else name] if n not in order["names"]]
-    if not need:
+    if not need or "small" in st.session_state.get("_cm_jobs", {}):      # nothing, or on its way
         return
-    box, mb, lines = cyclone_map.area(pic["centre"]), 0, []
+    box, mb, commands = cyclone_map.area(pic["centre"]), 0, []
     for (rain, *_), order in need.items():
         first, last = min(order["hours"]).date(), max(order["hours"]).date()
         hours = range(24) if rain else sorted({h.hour for h in order["hours"]})
         mb += era5_get.estimate_mb(era5_get.make_request(box, first, last, order["names"], hours))
-        lines.append(f"{PYTHON} era5_get.py --vars {' '.join(order['names'])} "
-                     + ("" if rain else f"--hours {' '.join(map(str, hours))} ")
-                     + f"--box {' '.join(map(str, box))} --start {first} --end {last}")
+        commands.append(("era5_get.py", ["--vars", *order["names"],
+                                         *([] if rain else ["--hours", *map(str, hours)]),
+                                         "--box", *map(str, box), "--start", str(first), "--end", str(last)]))
     maps = [L["cm_maps"][n] for n in cyclone_map.SMALL if any(n in o["maps"] for o in need.values())]
     st.info(L["cm_no_small"](maps, mb))
-    st.code("\n".join(lines), language=None)
+    _job_button("small", mb, pic["t"], commands)
 
 
 def _small_maps(pic, p):
@@ -928,7 +1364,20 @@ def _small_maps(pic, p):
                 st.success(L["saved"](os.path.relpath(used, HERE)))
             except OSError as e:
                 _show_stop("write", f"{type(e).__name__}: {e}")
+    if "small" in st.session_state.get("_cm_jobs", {}):
+        _job_progress("small")
+    _job_result("small", small["t"])
     _small_missing(small)
+
+
+def _read_picture(cy, t):
+    """Read the files for the picture and the small maps at the time t."""
+    with st.spinner(L["cm_drawing"]):
+        names = {k: [os.path.join(HERE, n) for n in files(pattern, folder)] for k, pattern, folder in (
+            ("clouds", "HS_H09_*_B13_*.DAT.bz2", "himawari"), ("era5", "era5_*.nc", "era5"),
+            ("jma", "anl_surf*.*", "jra3q"), ("wind", "ascat_*.nc", "ascat"))}
+        cy["pic"] = {"data": cyclone_map.read(cy["path"], t, names),
+                     "small": cyclone_map.read_small(cy["path"], t, names["era5"])}
 
 
 def _cyclone_picture(cy, p):
@@ -937,15 +1386,16 @@ def _cyclone_picture(cy, p):
     st.markdown(f"#### {L['cm_head']}")
     st.caption(L["cm_help"])
     t = p["t"].timestamp()
+    fresh = _jobs_finished()
     if st.button(L["cm_draw"], type="primary", key="cm_draw"):
-        with st.spinner(L["cm_drawing"]):
-            names = {k: [os.path.join(HERE, n) for n in files(pattern, folder)] for k, pattern, folder in (
-                ("clouds", "HS_H09_*_B13_*.DAT.bz2", "himawari"), ("era5", "era5_*.nc", "era5"),
-                ("jma", "anl_surf*.*", "jra3q"), ("wind", "ascat_*.nc", "ascat"))}
-            cy["pic"] = {"data": cyclone_map.read(cy["path"], t, names),
-                         "small": cyclone_map.read_small(cy["path"], t, names["era5"])}
-    pic = cy.get("pic")
+        st.session_state.pop("_cm_ended", None)
+        _read_picture(cy, t)
+    elif t in fresh and cy.get("pic", {}).get("data", {}).get("t") == t:     # new files for this picture
+        _read_picture(cy, t)
+    pic, jobs = cy.get("pic"), st.session_state.get("_cm_jobs", {})
     if not pic or pic["data"]["t"] != t:         # nothing drawn yet for this pass
+        for source in list(jobs):                # downloads for another pass
+            _job_progress(source)
         return
     show = []
     for box, name in zip(st.columns(len(cyclone_map.LAYERS)), cyclone_map.LAYERS):
@@ -965,8 +1415,13 @@ def _cyclone_picture(cy, p):
             st.success(L["saved"](os.path.relpath(used, HERE)))
         except OSError as e:
             _show_stop("write", f"{type(e).__name__}: {e}")
-    for item in pic["data"]["missing"]:
-        _layer_missing(*item)
+    for source in ("clouds", "jma"):
+        if source in jobs:
+            _job_progress(source)
+        _job_result(source, t)
+    for name, kind, detail in pic["data"]["missing"]:
+        if name not in jobs:                     # otherwise on its way
+            _layer_missing(name, kind, detail, t)
     _small_maps(pic, p)
 
 
@@ -991,6 +1446,7 @@ def _to_download(p):
     st.session_state.update({
         "get_inst": p["inst"], "get_d0": day, "get_d1": day, "get_form": 1, "get_lon": lon,
         "get_lat": lat, "get_r": r, "get_cover": cover, "_get_from_cyclone": passes,
+        "_get_short": True,
         "_get_found": ((p["inst"], day, day, area.text()), passes, maps),
         "_get_n": st.session_state.get("_get_n", 0) + 1, "_tab_idx": _tab_labels.index(L["tab_get"])})
 
@@ -1056,7 +1512,82 @@ def _search_passes(cy, path):
     st.rerun()                           # the button now has its place and name for the new list
 
 
+@st.cache_data(show_spinner=False, max_entries=2)
+def _saved_cyclones(state):
+    """The list, read again only when a file has come or gone. state: names, times and sizes."""
+    return cyclone.saved_cyclones()
+
+
+def _archive_state():
+    state = []
+    for name in cyclone.archive_files():
+        with contextlib.suppress(OSError):
+            s = os.stat(name)
+            state.append((name, s.st_mtime_ns, s.st_size))
+    return tuple(state)
+
+
+def _saved_label(e):
+    first, last, low = e["rows"][0], e["rows"][-1], e["low"]
+    return L["ca_line"](e["name"], cyclone.utc(first["t"]), cyclone.utc(last["t"]), low["hpa"], low["lat"], low["lon"])
+
+
+def _open_saved(e):
+    """Show a saved cyclone: its accepted path; the saved passes follow by themselves."""
+    path = cyclone.saved_path(e, [os.path.join(HERE, n) for n in files("era5_*.nc", "era5")])
+    row = path["rows"][path["start"]]
+    lat, lon, when = e["given"] or (row["lat"], row["lon"], cyclone.utc(row["t"]))
+    if "_cy_load" not in st.session_state:
+        st.session_state.pop("_cy_ended", None)
+    st.session_state.pop("cy_pick", None)
+    st.session_state.update({
+        "_cyclone": {"path": path, "given": (lat, lon, when), "accepted": True, "opened": e},
+        "cy_lat": round(float(lat), 2), "cy_lon": round((float(lon) + 180) % 360 - 180, 2),
+        "cy_day": when.date(), "cy_time": when.time()})
+
+
+def _accept(cy):
+    """Accept the path and put the cyclone on the list of saved cyclones."""
+    cy["accepted"] = True
+    try:
+        cyclone.save_cyclone(cy["path"], st.session_state.get("cy_name", "").strip(), cy["given"])
+    except OSError as e:                 # the work can go on all the same
+        cy["unsaved_cyclone"] = f"{type(e).__name__}: {e}"
+
+
+@st.dialog(" ")
+def _remove_dialog(e):
+    st.markdown(L["ca_sure"])
+    st.markdown(_saved_label(e))
+    st.caption(L["ca_sure_help"])
+    c1, c2 = st.columns(2)
+    if c1.button(L["ca_remove"], type="primary", key="ca_yes", width="stretch"):
+        try:
+            cyclone.remove_cyclone(e)
+        except OSError as err:
+            _show_stop("write", f"{type(err).__name__}: {err}")
+        else:
+            st.rerun()
+    if c2.button(L["ca_keep"], key="ca_no", width="stretch"):
+        st.rerun()
+
+
+def _saved_list():
+    """The saved cyclones in order of time, each with "Open" and "Remove from the list"."""
+    saved = _saved_cyclones(_archive_state())
+    if not saved:
+        return
+    with st.expander(L["ca_title"](len(saved)), expanded="_cyclone" not in st.session_state):
+        for i, e in enumerate(saved):
+            c1, c2, c3 = st.columns([5, 1.3, 2], vertical_alignment="center")
+            c1.markdown(_saved_label(e))
+            c2.button(L["ca_open"], key=f"ca_open_{i}", on_click=_open_saved, args=(e,), width="stretch")
+            if c3.button(L["ca_remove"], key=f"ca_remove_{i}", width="stretch"):
+                _remove_dialog(e)
+
+
 with tab_cyclone:
+    _saved_list()
     st.caption(L["cy_help"])
     c1, c2, c3, c4 = st.columns(4)
     cy_lat = c1.number_input(L["cy_lat"], -90.0, 90.0, 56.0, step=0.5, format="%.2f", key="cy_lat")
@@ -1065,21 +1596,24 @@ with tab_cyclone:
                            min_value=FIRST_DATA, key="cy_day")
     cy_time = c4.time_input(L["cy_time"], dt.time(14, 0), step=3600, key="cy_time")
     if st.button(L["cy_follow"], type="primary", key="cy_btn"):
-        when = dt.datetime.combine(cy_day, cy_time)
-        lon = (cy_lon + 180) % 360 - 180
-        st.session_state.pop("_cyclone", None)
-        try:
-            with st.spinner(L["cy_running"]):
-                path = cyclone.follow([os.path.join(HERE, n) for n in files("era5_*.nc", "era5")],
-                                      cy_lat, lon, when)
-            st.session_state["_cyclone"] = {"path": path}
-        except cyclone.NoPath as e:
-            st.session_state["_cyclone"] = {"stop": e.kind, "at": (cy_lat, lon, when)}
-        except (OSError, KeyError, ValueError) as e:     # damaged or unexpected file
-            st.session_state["_cyclone"] = {"stop": "file", "detail": f"{type(e).__name__}: {e}"}
+        if "_cy_load" not in st.session_state:
+            st.session_state.pop("_cy_ended", None)
+        _follow(cy_lat, (cy_lon + 180) % 360 - 180, dt.datetime.combine(cy_day, cy_time))
+    over, place = _load_finished()
+    if over and st.session_state.get("_cyclone", {}).get("at") == place:    # still waited for
+        if st.session_state["_cy_ended"].get("era5", ("",))[0] == "done":
+            _follow(*place)
+        elif "jma" in over and st.session_state["_cyclone"]["stop"] == "no_data":
+            _find_first(st.session_state["_cyclone"])
+    _load_result()
+    if "_cy_load" in st.session_state:
+        _load_progress()
     cy = st.session_state.get("_cyclone", {})
     if cy.get("stop") == "no_data":
-        _need_pressure(*cy["at"])
+        if st.session_state.get("_cy_load", {}).get("at") != cy["at"]:      # not on its way
+            _need_pressure(*cy["at"])
+        if "first" in cy:
+            _show_first(cy["first"])
     elif cy.get("stop") == "no_centre":
         st.warning(L["cy_no_centre"](cyclone.START_KM))
     elif cy.get("stop"):
@@ -1089,33 +1623,21 @@ with tab_cyclone:
     elif cy:
         path = cy["path"]
         rows = path["rows"]
-        st.markdown(L["cy_found"](len(rows), path["km"]))
-        st.markdown("\n".join(f"- {L[side](cyclone.utc(r['t']).strftime('%d.%m.%Y %H:%M'), L['cy_why'][why])}"
-                              for side, r, why in (("cy_begin", rows[0], path["begin"]),
-                                                   ("cy_end", rows[-1], path["end"]))))
-        if path["bad"]:
-            st.warning(L["cy_bad"](", ".join(os.path.basename(n) for n in path["bad"])))
-        if cy.get("lang") != _L:        # drawn once per language
-            cy["png"], cy["lang"] = amsr3_map.png_bytes(cyclone.draw_path(path, L), dpi=130), _L
-        c1, c2 = st.columns([3, 2])
-        c1.image(cy["png"], width="stretch")
-        cols = L["cy_cols"]
-        c2.dataframe(pd.DataFrame({
-            cols["time"]: [f"{cyclone.utc(r['t']):%Y-%m-%d %H:%M}" for r in rows],
-            cols["lat"]: [f"{r['lat']:.2f}" for r in rows],
-            cols["lon"]: [f"{(r['lon'] + 180) % 360 - 180:.2f}" for r in rows],
-            cols["hpa"]: [f"{r['hpa']:.1f}" for r in rows],
-            cols["near"]: [L["cy_near"](*r["near"][:2]) if r["near"] else ""
-                           for r in rows]}), hide_index=True, width="stretch", height=640)
-        st.caption(L["cy_note"])
+        st.markdown(L["ca_opened"](_saved_label(cy["opened"])) if "opened" in cy
+                    else L["cy_found"](len(rows), path["km"]))
+        _show_path(cy, "cy_hourly", L["cy_note"])
 
         # passes over the moving centre: only after the path is accepted
         st.markdown("---")
         if not cy.get("accepted"):
             st.caption(L["cy_accept_help"])
-            st.button(L["cy_accept"], type="primary", key="cy_accept", on_click=cy.update,
-                      kwargs={"accepted": True})
+            st.text_input(L["ca_name"], key="cy_name", max_chars=60, placeholder=L["ca_name_hint"])
+            st.button(L["cy_accept"], type="primary", key="cy_accept", on_click=_accept, args=(cy,))
         else:
+            if "unsaved_cyclone" in cy:
+                st.warning(L["ca_unsaved"])
+                with st.expander(L["get_details"], expanded=False, key="ca_why"):
+                    st.code(cy["unsaved_cyclone"], language=None)
             st.markdown(f"#### {L['cy_pass_title']}")
             st.caption(L["cy_pass_help"])
             if "looked" not in cy:               # once per path: were its passes searched before?
@@ -1171,9 +1693,10 @@ with tab_cyclone:
                         pick = st.selectbox(
                             L["cy_pick"], ticked, key="cy_pick",
                             format_func=lambda i: f"{data['time'][i]} UTC, {data['inst'][i]}, {data['pass'][i]}")
+                        _cyclone_picture(cy, passes[pick])
+                        st.markdown("---")
                         r = _download_radius(passes[pick])
-                        st.button(L["cy_dl"], key="cy_dl", on_click=_to_download, args=(passes[pick],),
+                        st.button(L["cy_dl"](passes[pick]["inst"]), key="cy_dl", on_click=_to_download, args=(passes[pick],),
                                   disabled=r < 100, help=L["cy_dl_help"])
                         if r < cyclone.AROUND_KM:
                             st.caption(L["cy_dl_180"](r if r >= 100 else 0))
-                        _cyclone_picture(cy, passes[pick])

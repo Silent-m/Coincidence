@@ -6,14 +6,16 @@ Exports:
   _h_min      — minutes as hours and minutes
 """
 
+import re
+
 _T = {
 "en": {
   "title":        "🛰️ Coincidence",
   "subtitle":     ("Near-simultaneous satellite observations of one area: "
                    "AMSR2, AMSR3 and ICESat-2."),
   "folder":       lambda p: f"Project folder: `{p}`",
-  "offline":      ("Only the pair search, the GMI search, the search for passes over a cyclone and the "
-                   "Download tab use the internet. "
+  "offline":      ("Only the pair search, the GMI search, the search for passes over a cyclone, the "
+                   "download buttons in the Cyclone tab and the Download tab use the internet. "
                    "The rest only shows files already in the folder."),
   "adv":          "⚙️ Advanced settings",
   "adv_gmi":      "Where to search for GMI passes",
@@ -97,6 +99,9 @@ _T = {
   "west": "West", "east": "East", "south": "South", "north": "North",
   "box_bad":      "West must be less than East, and South less than North.",
   "draw":         "Draw map",
+  "map_prev":     "◀ Previous",
+  "map_next":     "Next ▶",
+  "map_group":    lambda i, n: f"Map {i} of {n} from this download",
   "drawing":      "Reading the file and drawing…",
   "save":         "💾 Save PNG to the folder",
   "saved":        lambda name: f"Saved as `{name}` (an existing file is never replaced).",
@@ -165,9 +170,19 @@ _T = {
                                    "There is no need to search again."),
   "get_none":     "No pass found.",
   "get_research": "The settings changed. Click \"Search passes\" again.",
+  "get_short":    lambda inst, t, lat, lon, r: (f"**{inst}, {t} UTC.** Circle around the cyclone centre: "
+                                                f"{_place(lat, lon, 'NSEW')}, radius {r:.0f} km."),
+  "get_back":     "⬅ Back to the cyclone",
+  "get_all":      "Show all settings",
+  "get_need_short": "Choose at least one channel. The user name and the key file are needed too.",
   "get_need":     "Enter the user name and the key file, choose at least one channel and tick at least one pass.",
   "get_go":       "⬇️ Download the area",
   "get_running":  "Downloading…",
+  "get_stopping": "Stopping…",
+  "get_cancel_help": ("You can use the other tabs meanwhile. After \"Cancel\" the finished passes stay in the "
+                      "folder; the pass being read leaves no file."),
+  "get_cancelled": lambda n: (f"Download cancelled. Passes not downloaded: {n}. If you download again, "
+                              "the saved ones are not taken a second time."),
   "get_maps":     ("Map: blue is the strip of the pass, the red line is the area, the dark line is the "
                    "shoreline. Double-click a map to enlarge it. The edge of the strip is an estimate."),
   "get_no_maps":  "No maps: the file world_shoreline.npz is missing or damaged. The download works without it.",
@@ -213,6 +228,8 @@ _T = {
   "ghz_list":     lambda names: f"{names} GHz",
   "get_result":   lambda w, h, sk, f, mb: (f"Passes written: {w}, already there: {h}, skipped: {sk}, failed: {f}. "
                                         f"Read {mb:.1f} MB."),
+  "get_show":     lambda n: "🗺️ Show the map" if n == 1 else f"🗺️ Show the maps ({n})",
+  "get_show_help": "Opens the Map tab with the first file. \"Previous\" and \"Next\" there lead to the others.",
   "get_skip_no_pixel": "no pixel in the area",
   "get_skip_low_cover": "too little of the area has data",
   "get_skipped":  "Skipped (nothing wrong):",
@@ -249,15 +266,18 @@ _T = {
       "folder results\\maps. With a track, a depth picture follows under the map: "
       "photon density and ATL13 depths (red dots), or the ATL13 depths alone if the "
       "track has no photons file; its button downloads it as a PNG.\n\n"
-      "**🌀 Cyclone.** Give the place and time (UTC) of a past cyclone and click \"Follow\": "
+      "**🌀 Cyclone.** \"Saved cyclones\" at the top lists the cyclones you accepted before, in order of time; "
+      "\"Open\" brings one back with its path and passes. For a new one, give the place and time (UTC) of a past cyclone and click \"Follow\": "
       "a map and a table show the path of its centre in the ERA5 pressure. If the "
-      "pressure is not in the folder, the tab says what to download and its size. When you "
+      "pressure is not in the folder, one button downloads it, together with JMA pressure: "
+      "a rough first path from JMA appears while ERA5 is still waiting. When you "
       "have accepted the path, \"Find passes\" lists the passes of AMSR2, AMSR3 and GMI over "
-      "the moving centre; untick the ones you do not need. \"Open in the Download tab\" takes "
-      "one pass there, with a circle around the centre already filled in. \"Draw the picture\" "
+      "the moving centre; untick the ones you do not need. \"Draw the picture\" "
       "makes a map for the time of the chosen pass: clouds, pressure lines, wind and centres; "
       "each layer can be hidden. Under it are four small maps from ERA5: water vapour, cloud "
-      "water, precipitation in one hour and in 24 hours.\n\n"
+      "water, precipitation in one hour and in 24 hours. The last button of the tab opens the "
+      "Download tab for the satellite data of the chosen pass, with a circle around the centre; "
+      "the picture does not need these data.\n\n"
       "**Files.** Data are kept in the folder data, results in the folder results "
       "(one subfolder per kind, e.g. results\\maps); files left at the top of the "
       "project folder are found too. The program never changes or replaces a file; "
@@ -277,20 +297,68 @@ _T = {
   "cy_time":      "Time, UTC",
   "cy_follow":    "🌀 Follow",
   "cy_running":   "Following the centre…",
-  "cy_need":      lambda mb: (f"No ERA5 pressure in data\\era5 for this place and time. Needed: about "
-                              f"{mb:.0f} MB (pressure and wind). Run this command in the project "
-                              "folder, then click \"Follow\" again:"),
+  "cy_need":      lambda mb, jma: (f"No ERA5 pressure for this place and time. Needed: about {mb:.0f} MB "
+                                   "(pressure and wind)."
+                                   + (f" With it, about {jma:.1f} MB of JMA pressure for a quick first path."
+                                      if jma else "")),
+  "cy_load":      "⬇ Download ERA5 and JMA",
+  "cy_load_busy": "Another download is running. Wait until it ends, or cancel it.",
+  "cy_era5_stage": {"start": "**ERA5: starting…**",
+                    "queue": "**ERA5: waiting in the queue of the Copernicus server.** This can take many minutes.",
+                    "prepare": "**ERA5: the Copernicus server is preparing the file…**",
+                    "load": "**ERA5: downloading the file…**"},
+  "cy_jma_start": "**JMA: starting…**",
+  "cy_jma_stage": lambda n, m: f"**JMA: file {n} of {m}…**" if m else "**JMA: all files are already there.**",
+  "cy_load_time": lambda t: (f"Time passed: {t}. You can use the other tabs meanwhile. "
+                             "The paths appear by themselves when their files are here."),
+  "cy_load_done": {"era5": "The ERA5 data are in data\\era5.", "jma": "The JMA data are in data\\jra3q."},
+  "cy_load_cancelled": ("The download was cancelled. Files that were already complete are kept; an "
+                        "unfinished one (.part) is not used."),
+  "cy_load_why":  {"era5": {
+                   "library": ("The Python library cdsapi is missing. Install it once in PowerShell: "
+                               "py -m pip install \"cdsapi>=0.7.7\""),
+                   "key": ("Copernicus did not accept your access key, or the file .cdsapirc in your home "
+                           "folder is missing or incomplete. See README, \"Accounts\"."),
+                   "licence": ("The ERA5 licence is not accepted yet. Accept it once on the Copernicus "
+                               "website, at the bottom of the \"Download\" page of ERA5."),
+                   "late": ("Copernicus does not have ERA5 data for these days yet. They appear about "
+                            "5 days late."),
+                   "big": "Not downloaded: the file is larger than the limit of 25 MB.",
+                   "net": "No connection to the Copernicus server, or it was lost. Try again later.",
+                   "other": "The ERA5 download failed. The reason is in the technical details."},
+                   "jma": {
+                   "late": ("Some JMA files for these days are not on the server; the newest days can be "
+                            "missing. The ERA5 path does not need them."),
+                   "big": "The JMA files were not downloaded: they are larger than the limit of 25 MB.",
+                   "net": ("No connection to the server with the JMA files, or it was lost. The ERA5 path "
+                           "does not need them."),
+                   "other": ("The JMA download failed. The reason is in the technical details. The ERA5 "
+                             "path does not need these files.")}},
+  "cy_by_hand":   "Run it by hand",
+  "cy_by_hand_help": ("Run these commands in the project folder, then click \"Follow\" again. The second "
+                      "one (JMA) is only for the first path and for the JMA lines in the picture."),
+  "cy_first":     "First path from JMA, every 6 hours",
+  "cy_first_help": ("This is a rough path until the ERA5 pressure is here. The hourly ERA5 path then takes "
+                    "its place; after that you can accept it and search for passes."),
+  "cy_first_found": lambda n, t, km: (f"Number of JMA times: {n}. The nearest JMA time is {t} UTC; its centre "
+                                      f"is {km:.0f} km from the given place."),
+  "cy_first_none": lambda km: (f"No low pressure centre within {km} km of this place at the nearest JMA "
+                               "time. The ERA5 path can still find one."),
+  "cy_first_note": ("Centre = lowest pressure on the coarse JMA grid (1.25°), so it can be roughly 100 km "
+                    "off, and two lows close together can look like one. Source: JRA-3Q, JMA."),
   "cy_no_centre": lambda km: f"No low pressure centre within {km} km of this place at this time.",
   "cy_file":      "An ERA5 file could not be read.",
   "cy_bad":       lambda names: f"Files that could not be opened were left out: {names}",
   "cy_found":     lambda n, km: f"Path of the centre: {n} hours. The first centre is {km:.0f} km from the given place.",
   "cy_begin":     lambda t, why: f"Begins {t} UTC: {why}.",
   "cy_end":       lambda t, why: f"Ends {t} UTC: {why}.",
-  "cy_why":       {"data": "no pressure data beyond this hour",
+  "cy_why":       {"kept": "as saved earlier", "data": "no pressure data beyond this hour",
                    "edge": "the centre is at the edge of the downloaded area",
-                   "faded": "beyond this hour the low has no centre of its own"},
+                   "faded": "beyond this hour the low has no centre of its own",
+                   "unsure": "beyond this hour it is not clear which centre is the right one"},
   "cy_shore":     "Shoreline",
   "cy_hourly":    "Centre, every hour",
+  "cy_6hourly":   "Centre, every 6 hours",
   "cy_start":     "Start (nearest to the given place)",
   "cy_lowest":    "Lowest pressure",
   "cy_hpa":       "hPa",
@@ -302,7 +370,21 @@ _T = {
                    "does not jump to it."),
   "cy_accept":    "✔ Accept this path",
   "cy_accept_help": ("Check the path. If it is right, accept it: then you can search for the satellite "
-                     "passes. If not, change the place or time and click \"Follow\" again."),
+                     "passes. If not, change the place or time and click \"Follow\" again. An accepted "
+                     "cyclone is saved in the list at the top of this tab."),
+  "ca_title":     lambda n: f"📁 Saved cyclones ({n})",
+  "ca_line":      lambda name, a, b, hpa, lat, lon: (
+      (f"**{_plain(name)}** · " if name else "") + f"{a:%d.%m.%Y %H:%M} – {b:%d.%m.%Y %H:%M} UTC · "
+      f"lowest pressure {hpa:.0f} hPa at {_spot(lat, lon)}"),
+  "ca_open":      "Open",
+  "ca_remove":    "Remove from the list",
+  "ca_keep":      "Keep it",
+  "ca_sure":      "Remove this cyclone from the list?",
+  "ca_sure_help": "All downloaded data and the saved passes stay in the folder.",
+  "ca_opened":    lambda line: f"Saved cyclone: {line}",
+  "ca_name":      "Name of the cyclone (optional)",
+  "ca_name_hint": "for example: Cyclone B",
+  "ca_unsaved":   "The cyclone could not be saved in the list. You can go on working with it.",
   "cy_pass_title": "Satellite passes over the centre",
   "cy_pass_help": ("Finds in JAXA's catalogue the passes of AMSR2, AMSR3 and GMI that had the centre of the "
                    "cyclone inside their swath. The centre moves: its place at the time of each pass is "
@@ -327,10 +409,10 @@ _T = {
       "pass": "Pass", "hpa": "Pressure, hPa", "lat": "Latitude, °", "lon": "Longitude, °",
       "cover": f"Covered within {km} km, %", "note": "Note"},
   "cy_ticked":    lambda n, m: f"Ticked: {n} of {m}.",
-  "cy_pick":      "Chosen pass (for the download and the picture)",
-  "cy_dl":        "⬇️ Open in the Download tab",
-  "cy_dl_help":   ("Opens the Download tab with this pass and a circle around the centre filled in. "
-                   "Nothing is downloaded yet."),
+  "cy_pick":      "Chosen pass (for the picture and the download)",
+  "cy_dl":        lambda inst: f"⬇️ Download the {inst} data of this pass",
+  "cy_dl_help":   ("Brightness temperatures; the picture of the cyclone does not need them. Opens the Download "
+                   "tab with this pass and a circle around the centre filled in. Nothing is downloaded yet."),
   "cy_dl_180":    lambda r: (f"The circle is reduced to {r:.0f} km: the Download tab cannot cross the 180° meridian."
                              if r else "This pass cannot be downloaded here: the centre is too close to the 180° "
                              "meridian, which the Download tab cannot cross."),
@@ -357,11 +439,9 @@ _T = {
                    "about 20 km too far from the satellite."),
   "cm_no_clouds": lambda part, mb: (("A part of the cloud image is missing." if part else
                                      "No Himawari-9 image within 30 minutes of the pass.")
-                                    + f" Needed: about {mb} MB. Run this command in the project folder, "
-                                    "then draw the picture again:"),
+                                    + f" Needed: about {mb} MB."),
   "cm_no_era5":   "No ERA5 pressure for this time in data\\era5.",
-  "cm_no_jma":    ("No JMA pressure (JRA-3Q) within 3 hours of the pass. Needed: about 0.5 MB. Download this "
-                   "file, put it into data\\jra3q without changing its name, and draw the picture again:"),
+  "cm_no_jma":    ("No JMA pressure (JRA-3Q) within 3 hours of the pass. Needed: about 0.5 MB."),
   "cm_no_wind":   ("No ASCAT wind near the centre within 6 hours of the pass. ascat_get.py downloads it (about "
                    "0.5 MB per pass) but needs the time of the ASCAT pass; the program cannot find that time yet."),
   "cm_unseen":    "No clouds: Himawari-9 does not see this place.",
@@ -377,9 +457,24 @@ _T = {
                     "nearest to the pass; precipitation (rain and snow) for the hour with the pass and for the "
                     "24 hours up to the last full hour before it. The centres are shown at the time of the pass. "
                     "White: less than the first step of the scale. Grey: outside the downloaded area."),
-  "cm_no_small":  lambda maps, mb: (f"No ERA5 data for: {', '.join(maps)}. Needed: about {mb:.1f} MB. Run this in the "
-                                    "project folder, then draw the picture again. Copernicus can take several "
-                                    "hours to prepare a file:"),
+  "cm_no_small":  lambda maps, mb: (f"No ERA5 data for: {', '.join(maps)}. Needed: about {mb:.1f} MB. "
+                                    "Copernicus can take several hours to prepare a file."),
+  "cm_job_load":  lambda s, mb: f"⬇ Download {_JOB[s]} (about {f'{mb:.0f}' if s == 'clouds' else f'{mb:.1f}'} MB)",
+  "cm_job_stage": lambda s, n, m: f"**{_JOB[s]}: file {n} of {m}…**" if m else f"**{_JOB[s]}: starting…**",
+  "cm_job_part":  lambda n, m: f" Order {n} of {m}.",
+  "cm_job_time":  lambda t, gone: (f"For the pass on {t:%d.%m.%Y %H:%M} UTC. Time passed: {gone}. You can use the "
+                                   "other tabs meanwhile. The picture is drawn again by itself when the files are here."),
+  "cm_job_done":  {"clouds": "The Himawari-9 image is in data\\himawari.", "jma": "The JMA data are in data\\jra3q.",
+                   "small": "The ERA5 data are in data\\era5."},
+  "cm_job_why":   {"clouds": {
+                   "late": "Some parts of this Himawari-9 image are not on the server.",
+                   "big": "The image was not downloaded: it is larger than the limit of 25 MB.",
+                   "net": "No connection to the server with the Himawari-9 images, or it was lost. Try again later.",
+                   "other": "The Himawari-9 download failed. The reason is in the technical details."},
+                   "jma": {
+                   "late": "This JMA file is not on the server; the newest days can be missing.",
+                   "net": "No connection to the server with the JMA files, or it was lost. Try again later.",
+                   "other": "The JMA download failed. The reason is in the technical details."}},
   # column names
   "cols": {
     "date_utc": "Date (UTC)", "pass": "Pass", "amsr2_utc": "AMSR2 (UTC)",
@@ -406,7 +501,8 @@ _T = {
                    "AMSR2, AMSR3 и ICESat-2."),
   "folder":       lambda p: f"Папка проекта: `{p}`",
   "offline":      ("К интернету обращаются только поиск пар, поиск пролётов GMI, поиск "
-                   "пролётов над циклоном и вкладка «Загрузка». Всё остальное работает с файлами, "
+                   "пролётов над циклоном, кнопки загрузки на вкладке «Циклон» и вкладка «Загрузка». "
+                   "Всё остальное работает с файлами, "
                    "которые уже есть в папке."),
   "adv":          "⚙️ Дополнительные настройки",
   "adv_gmi":      "Каталог для поиска пролётов GMI",
@@ -496,6 +592,9 @@ _T = {
   "west": "Запад", "east": "Восток", "south": "Юг", "north": "Север",
   "box_bad":      "Западная граница должна быть меньше восточной, а южная — меньше северной.",
   "draw":         "Построить карту",
+  "map_prev":     "◀ Предыдущая",
+  "map_next":     "Следующая ▶",
+  "map_group":    lambda i, n: f"Карта {i} из {n} этой загрузки",
   "drawing":      "Читаю файл и строю карту…",
   "save":         "💾 Сохранить PNG в папку проекта",
   "saved":        lambda name: f"Карта сохранена в файл `{name}` (существующие файлы не перезаписываются).",
@@ -568,10 +667,21 @@ _T = {
                                    "Искать пролёты заново не нужно."),
   "get_none":     "Пролёты не найдены.",
   "get_research": "Условия поиска изменились. Нажмите «Найти пролёты» ещё раз.",
+  "get_short":    lambda inst, t, lat, lon, r: (f"**{inst}, {t} UTC.** Круг вокруг центра циклона: "
+                                                f"{_place(lat, lon, ('с. ш.', 'ю. ш.', 'в. д.', 'з. д.'), ',')}, "
+                                                f"радиус {r:.0f} км."),
+  "get_back":     "⬅ Вернуться к циклону",
+  "get_all":      "Показать все настройки",
+  "get_need_short": "Выберите хотя бы один канал. Нужны также имя пользователя и файл ключа.",
   "get_need":     ("Введите имя пользователя, укажите файл ключа, выберите хотя бы один канал "
                    "и отметьте хотя бы один пролёт."),
   "get_go":       "⬇️ Загрузить данные",
   "get_running":  "Идёт загрузка…",
+  "get_stopping": "Останавливаю…",
+  "get_cancel_help": ("Пока идёт загрузка, можно работать в других вкладках. После отмены уже полученные пролёты "
+                      "останутся в папке, а от пролёта, который загружается сейчас, файлов не будет."),
+  "get_cancelled": lambda n: (f"Загрузка отменена. Не загружено пролётов: {n}. При следующей загрузке "
+                              "сохранённые пролёты не будут загружаться повторно."),
   "get_maps":     ("На карте: голубая полоса — полоса обзора, красная линия — граница района, тёмная — "
                    "берег. Чтобы увеличить карту, дважды щёлкните по ней. Края полосы обзора показаны "
                    "приближённо."),
@@ -623,6 +733,9 @@ _T = {
   "get_result":   lambda w, h, sk, f, mb: (f"Пролётов сохранено: {w}, уже есть на диске: {h}, пропущено: {sk}, "
                                         f"не удалось загрузить: {f}. Получено "
                                         + f"{mb:.1f}".replace(".", ",") + " МБ."),
+  "get_show":     lambda n: "🗺️ Показать карту" if n == 1 else f"🗺️ Показать карты ({n})",
+  "get_show_help": ("Откроется вкладка «Карта» с первым файлом. К остальным ведут кнопки «Предыдущая» и "
+                    "«Следующая»."),
   "get_skip_no_pixel": "в район не попал ни один пиксель",
   "get_skip_low_cover": "данные есть для слишком малой части района",
   "get_skipped":  "Пропущены (это не ошибка):",
@@ -657,15 +770,19 @@ _T = {
       "сохраняет карту в папку results\\maps. Если выбрана трасса, под картой появляется график "
       "глубин: плотность фотонов и глубины ATL13 (красные точки). Если для трассы нет файла "
       "фотонов, показаны только глубины ATL13. Кнопка под графиком скачивает его в формате PNG.\n\n"
-      "**🌀 Циклон.** Укажите место и время (UTC) вблизи центра уже прошедшего циклона и нажмите "
+      "**🌀 Циклон.** Вверху, в списке «Сохранённые циклоны», в порядке дат показаны циклоны, траектории "
+      "которых вы приняли раньше. Кнопка «Открыть» возвращает циклон вместе с траекторией и списком пролётов. "
+      "Для нового циклона укажите место и время (UTC) вблизи центра уже прошедшего циклона и нажмите "
       "«Построить траекторию». На карте и в таблице появится траектория центра по давлению ERA5. "
-      "Если нужных данных в папке нет, программа подскажет, что загрузить и сколько это займёт места. "
+      "Если нужных данных в папке нет, их можно загрузить одной кнопкой вместе с данными JMA: пока ERA5 "
+      "ждёт в очереди, появится предварительная траектория по JMA. "
       "Когда вы примете траекторию, кнопка «Найти пролёты» покажет пролёты AMSR2, AMSR3 и GMI над "
-      "движущимся центром. Снимите отметки с тех, которые вам не нужны. Кнопка "
-      "«Перейти к загрузке» откроет вкладку «Загрузка», где уже будут заданы выбранный пролёт и круг "
-      "вокруг центра циклона. Кнопка «Построить карту циклона» показывает облачность, изобары, "
+      "движущимся центром. Снимите отметки с тех, которые вам не нужны. "
+      "Кнопка «Построить карту циклона» показывает облачность, изобары, "
       "ветер и центры на время выбранного пролёта; каждый слой можно скрыть. Под ней — четыре "
-      "небольшие карты по данным ERA5: водяной пар, вода в облаках, осадки за час и за сутки.\n\n"
+      "небольшие карты по данным ERA5: водяной пар, вода в облаках, осадки за час и за сутки. Последняя "
+      "кнопка открывает вкладку «Загрузка», чтобы загрузить спутниковые данные выбранного пролёта в "
+      "круге вокруг центра циклона; для карты циклона они не нужны.\n\n"
       "**Файлы.** Данные хранятся в папке data, результаты — в папке results, в отдельной "
       "подпапке для каждого вида (например, results\\maps). Файлы, которые лежат прямо в папке "
       "проекта, программа тоже находит. Файлы данных и результатов никогда не изменяются и не "
@@ -686,9 +803,58 @@ _T = {
   "cy_time":      "Время, UTC",
   "cy_follow":    "🌀 Построить траекторию",
   "cy_running":   "Определяю положение центра…",
-  "cy_need":      lambda mb: (f"В папке data\\era5 нет данных о давлении для этого места и времени. Нужно "
-                              f"загрузить около {mb:.0f} МБ (давление и ветер). Выполните в папке проекта "
-                              "команду, показанную ниже, и снова нажмите «Построить траекторию»."),
+  "cy_need":      lambda mb, jma: (f"Для этого места и времени нет данных ERA5 о давлении. Нужно загрузить "
+                                   f"около {mb:.0f} МБ (давление и ветер)."
+                                   + (f" Вместе с ними загрузятся данные JMA о давлении, около {jma:.1f}"
+                                      .replace(".", ",") + " МБ: по ним быстро строится предварительная "
+                                      "траектория." if jma else "")),
+  "cy_load":      "⬇ Загрузить ERA5 и JMA",
+  "cy_load_busy": "Уже идёт другая загрузка. Дождитесь её окончания или отмените её.",
+  "cy_era5_stage": {"start": "**ERA5: начинаю загрузку…**",
+                    "queue": "**ERA5: запрос ждёт в очереди на сервере Copernicus.** Это может занять много минут.",
+                    "prepare": "**ERA5: сервер Copernicus готовит файл…**",
+                    "load": "**ERA5: файл загружается…**"},
+  "cy_jma_start": "**JMA: начинаю загрузку…**",
+  "cy_jma_stage": lambda n, m: f"**JMA: файл {n} из {m}…**" if m else "**JMA: все файлы уже есть.**",
+  "cy_load_time": lambda t: (f"Прошло времени: {t}. Пока идёт загрузка, можно работать в других вкладках. "
+                             "Когда файлы будут получены, траектории появятся сами."),
+  "cy_load_done": {"era5": "Данные ERA5 находятся в папке data\\era5.",
+                   "jma": "Данные JMA находятся в папке data\\jra3q."},
+  "cy_load_cancelled": ("Загрузка отменена. Полностью загруженные файлы сохранены, незаконченный "
+                        "файл (.part) не используется."),
+  "cy_load_why":  {"era5": {
+                   "library": ("Не установлена библиотека Python cdsapi. Один раз выполните в PowerShell: "
+                               "py -m pip install \"cdsapi>=0.7.7\""),
+                   "key": ("Сервер Copernicus не принял ключ доступа, либо файл .cdsapirc в вашей домашней "
+                           "папке отсутствует или заполнен не полностью. См. README, раздел «Accounts»."),
+                   "licence": ("Лицензия ERA5 ещё не принята. Один раз примите её на сайте Copernicus, "
+                               "внизу страницы «Download» для ERA5."),
+                   "late": ("В Copernicus ещё нет данных ERA5 за эти дни. Они появляются примерно через "
+                            "5 дней."),
+                   "big": "Файл не загружен: он больше допустимых 25 МБ.",
+                   "net": "Нет связи с сервером Copernicus, или она прервалась. Попробуйте позже.",
+                   "other": "Не удалось загрузить данные ERA5. Причина указана в технических сведениях."},
+                   "jma": {
+                   "late": ("Некоторых файлов JMA за эти дни нет на сервере: последние дни могли ещё не "
+                            "появиться. Для траектории по ERA5 они не нужны."),
+                   "big": "Файлы JMA не загружены: они больше допустимых 25 МБ.",
+                   "net": ("Нет связи с сервером, где хранятся файлы JMA, или она прервалась. Для траектории "
+                           "по ERA5 они не нужны."),
+                   "other": ("Не удалось загрузить данные JMA. Причина указана в технических сведениях. Для "
+                             "траектории по ERA5 эти файлы не нужны.")}},
+  "cy_by_hand":   "Выполнить вручную",
+  "cy_by_hand_help": ("Выполните эти команды в папке проекта и снова нажмите «Построить траекторию». Вторая "
+                      "команда (JMA) нужна только для предварительной траектории и для изобар JMA на карте."),
+  "cy_first":     "Предварительная траектория по данным JMA, через 6 часов",
+  "cy_first_help": ("Это приблизительная траектория, пока нет данных ERA5. Затем её сменит траектория по ERA5 "
+                    "с шагом в один час: её можно будет принять и искать пролёты."),
+  "cy_first_found": lambda n, t, km: (f"Число сроков JMA: {n}. Ближайший срок JMA — {t} UTC, центр в это время "
+                                      f"находится в {km:.0f} км от указанного места."),
+  "cy_first_none": lambda km: (f"В ближайший срок JMA в радиусе {km} км от указанного места нет центра "
+                               "пониженного давления. По данным ERA5 он всё же может найтись."),
+  "cy_first_note": ("За центр принят узел грубой сетки JMA (шаг 1,25°) с наименьшим давлением, поэтому ошибка "
+                    "может достигать примерно 100 км, а два близких циклона могут выглядеть как один. "
+                    "Источник: JRA-3Q, JMA."),
   "cy_no_centre": lambda km: (f"В это время в радиусе {km} км от указанного места нет центра "
                               "пониженного давления."),
   "cy_file":      "Не удалось прочитать файл ERA5.",
@@ -697,11 +863,13 @@ _T = {
                                  f"время центр находился в {km:.0f} км от заданного места."),
   "cy_begin":     lambda t, why: f"Начало траектории: {t} UTC ({why}).",
   "cy_end":       lambda t, why: f"Конец траектории: {t} UTC ({why}).",
-  "cy_why":       {"data": "граница имеющихся данных о давлении",
+  "cy_why":       {"kept": "по сохранённым ранее данным", "data": "граница имеющихся данных о давлении",
                    "edge": "центр у границы загруженного района",
-                   "faded": "за пределами этого срока отдельный центр не выделяется"},
+                   "faded": "за пределами этого срока отдельный центр не выделяется",
+                   "unsure": "дальше неясно, какой из центров относится к этому циклону"},
   "cy_shore":     "Береговая линия",
   "cy_hourly":    "Положение центра через каждый час",
+  "cy_6hourly":   "Положение центра через каждые 6 часов",
   "cy_start":     "Положение центра в указанное время",
   "cy_lowest":    "Наименьшее давление",
   "cy_hpa":       "гПа",
@@ -714,7 +882,21 @@ _T = {
                    "в нём."),
   "cy_accept":    "✔ Принять траекторию",
   "cy_accept_help": ("Проверьте траекторию. Если она верна, примите её: после этого можно будет искать "
-                     "пролёты спутников. Если нет, измените место или время и постройте траекторию заново."),
+                     "пролёты спутников. Если нет, измените место или время и постройте траекторию заново. "
+                     "Принятый циклон сохраняется в списке в верхней части вкладки."),
+  "ca_title":     lambda n: f"📁 Сохранённые циклоны ({n})",
+  "ca_line":      lambda name, a, b, hpa, lat, lon: (
+      (f"**{_plain(name)}** · " if name else "") + f"{a:%d.%m.%Y %H:%M} – {b:%d.%m.%Y %H:%M} UTC · "
+      f"минимальное давление {hpa:.0f} гПа, {_spot(lat, lon, ('с. ш.', 'ю. ш.', 'в. д.', 'з. д.'), ',')}"),
+  "ca_open":      "Открыть",
+  "ca_remove":    "Убрать из списка",
+  "ca_keep":      "Оставить",
+  "ca_sure":      "Убрать этот циклон из списка?",
+  "ca_sure_help": "Все загруженные данные и сохранённые списки пролётов останутся в папке.",
+  "ca_opened":    lambda line: f"Сохранённый циклон: {line}",
+  "ca_name":      "Название циклона (необязательно)",
+  "ca_name_hint": "например: Циклон B",
+  "ca_unsaved":   "Не удалось сохранить циклон в списке. Работу с ним можно продолжать.",
   "cy_pass_title": "Пролёты спутников над центром циклона",
   "cy_pass_help": ("Программа находит в каталоге JAXA пролёты AMSR2, AMSR3 и GMI, при которых центр циклона "
                    "попадал в полосу обзора. Движение центра учитывается: его положение берётся на момент "
@@ -742,9 +924,10 @@ _T = {
       "pass": "Пролёт", "hpa": "Давление, гПа", "lat": "Широта, °", "lon": "Долгота, °",
       "cover": f"Покрытие в радиусе {km} км, %", "note": "Примечание"},
   "cy_ticked":    lambda n, m: f"Отмечено пролётов: {n} из {m}.",
-  "cy_pick":      "Выбранный пролёт (для загрузки и карты циклона)",
-  "cy_dl":        "⬇️ Перейти к загрузке",
-  "cy_dl_help":   ("Откроется вкладка «Загрузка», где уже будут заданы этот пролёт и круг вокруг центра "
+  "cy_pick":      "Выбранный пролёт (для карты циклона и загрузки)",
+  "cy_dl":        lambda inst: f"⬇️ Загрузить данные {inst} этого пролёта",
+  "cy_dl_help":   ("Это радиояркостные температуры; для карты циклона они не нужны. "
+                   "Откроется вкладка «Загрузка», где уже будут заданы этот пролёт и круг вокруг центра "
                    "циклона. Сама загрузка при этом не начнётся."),
   "cy_dl_180":    lambda r: (f"Радиус круга уменьшен до {r:.0f} км: вкладка «Загрузка» не работает с районами, "
                              "которые пересекают меридиан 180°."
@@ -774,12 +957,10 @@ _T = {
   "cm_no_clouds": lambda part, mb: (("Не хватает части снимка облачности." if part else
                                      "Нет снимка Himawari-9, сделанного не более чем за 30 минут до пролёта "
                                      "или после него.")
-                                    + f" Нужно загрузить около {mb} МБ. Выполните в папке проекта команду, "
-                                    "показанную ниже, и постройте карту ещё раз."),
+                                    + f" Нужно загрузить около {mb} МБ."),
   "cm_no_era5":   "В папке data\\era5 нет давления ERA5 на это время.",
   "cm_no_jma":    ("Нет данных JMA о давлении (JRA-3Q), близких к пролёту: разница должна быть не больше 3 часов. "
-                   "Скачайте файл по ссылке ниже (около 0,5 МБ), положите его в папку data\\jra3q, не меняя "
-                   "имени, и постройте карту ещё раз."),
+                   "Нужно загрузить около 0,5 МБ."),
   "cm_no_wind":   ("Нет данных ASCAT о ветре вблизи центра, полученных не более чем за 6 часов до пролёта или после "
                    "него. Их загружает ascat_get.py (около 0,5 МБ на пролёт), но для этого нужно знать время "
                    "пролёта ASCAT, а находить его программа пока не умеет."),
@@ -798,9 +979,29 @@ _T = {
                     "показаны на время пролёта. Белый цвет — значения ниже начала шкалы, серый — места, для "
                     "которых данные не загружены."),
   "cm_no_small":  lambda maps, mb: (f"Нет данных ERA5 для карт: {', '.join(maps)}. Нужно загрузить около "
-                                    f"{f'{mb:.1f}'.replace('.', ',')} МБ. Выполните в папке проекта то, что показано "
-                                    "ниже, и постройте карту ещё раз. Подготовка файла на сервере Copernicus "
-                                    "может занять несколько часов."),
+                                    f"{f'{mb:.1f}'.replace('.', ',')} МБ. "
+                                    "Подготовка файла на сервере Copernicus может занять несколько часов."),
+  "cm_job_load":  lambda s, mb: (f"⬇ Загрузить {_JOB_RU[s]} (около "
+                                 + (f"{mb:.0f}" if s == "clouds" else f"{mb:.1f}".replace(".", ",")) + " МБ)"),
+  "cm_job_stage": lambda s, n, m: (f"**{_JOB[s]}: файл {n} из {m}…**" if m
+                                   else f"**{_JOB[s]}: начинаю загрузку…**"),
+  "cm_job_part":  lambda n, m: f" Запрос {n} из {m}.",
+  "cm_job_time":  lambda t, gone: (f"Для пролёта {t:%d.%m.%Y %H:%M} UTC. Прошло времени: {gone}. Пока идёт загрузка, "
+                                   "можно работать в других вкладках. Когда файлы будут получены, карта "
+                                   "обновится сама."),
+  "cm_job_done":  {"clouds": "Снимок Himawari-9 находится в папке data\\himawari.",
+                   "jma": "Данные JMA находятся в папке data\\jra3q.",
+                   "small": "Данные ERA5 находятся в папке data\\era5."},
+  "cm_job_why":   {"clouds": {
+                   "late": "Некоторых частей этого снимка Himawari-9 нет на сервере.",
+                   "big": "Снимок не загружен: он больше допустимых 25 МБ.",
+                   "net": ("Нет связи с сервером, где хранятся снимки Himawari-9, или она прервалась. "
+                           "Попробуйте позже."),
+                   "other": "Не удалось загрузить снимок Himawari-9. Причина указана в технических сведениях."},
+                   "jma": {
+                   "late": "Этого файла JMA нет на сервере: последние дни могли ещё не появиться.",
+                   "net": "Нет связи с сервером, где хранятся файлы JMA, или она прервалась. Попробуйте позже.",
+                   "other": "Не удалось загрузить данные JMA. Причина указана в технических сведениях."}},
   # column names
   "cols": {
     "date_utc": "Дата (UTC)", "pass": "Пролёт", "amsr2_utc": "Время AMSR2 (UTC)",
@@ -840,6 +1041,31 @@ def _ru_plural(n, one, few, many):
     return many
 
 
+_JOB = {"clouds": "Himawari-9", "jma": "JMA", "small": "ERA5 maps"}      # download buttons of the Cyclone tab
+_JOB_RU = {**_JOB, "small": "карты ERA5"}
+for _texts in _T.values():       # the small maps come from ERA5 too: the same reasons
+    _texts["cm_job_why"]["small"] = _texts["cy_load_why"]["era5"]
+
+
+def _place(lat, lon, sides, comma="."):
+    """Latitude and longitude as text; sides: north, south, east, west."""
+    lon = (lon + 180) % 360 - 180
+    a, b = (f"{abs(v):.2f}".replace(".", comma) for v in (lat, lon))
+    return f"{a}° {sides[lat < 0]}, {b}° {sides[2 + (lon < 0)]}"
+
+
 def _h_min(m, h, minute):
     """Minutes as text: "2 h 05 min", or "7 min"."""
     return f"{m // 60} {h} {m % 60:02d} {minute}" if m >= 60 else f"{m} {minute}"
+
+
+def _spot(lat, lon, sides="NSEW", comma="."):
+    """Latitude and longitude as text, to 0.1 degree; sides: north, south, east, west."""
+    lon = (lon + 180) % 360 - 180
+    a, b = (f"{abs(v):.1f}".replace(".", comma) for v in (lat, lon))
+    return f"{a}° {sides[lat < 0]}, {b}° {sides[2 + (lon < 0)]}"
+
+
+def _plain(text):
+    """A name typed by the user, shown as it is: signs of the page's text format lose their meaning."""
+    return re.sub(r"([\\`*_{}\[\]()<>#+!|$~:-])", r"\\\1", text)

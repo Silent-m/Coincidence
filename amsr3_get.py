@@ -46,6 +46,7 @@ orbit, so it can hold two passes over the area (A = going north, D = going south
 night, GMI passes at any hour). Close to 65 N or S one pass can be cut in two at the turn.
 """
 import argparse
+import builtins
 import io
 import math
 import os
@@ -129,6 +130,49 @@ class GetError(Exception):
     def __init__(self, kind, detail=""):
         super().__init__(f"{kind}: {detail}")
         self.kind, self.detail = kind, detail
+
+
+class Job:
+    """A download that another thread can stop. lines: the messages, instead of printing them."""
+
+    def __init__(self):
+        self.lines, self.sftp, self._stop = [], None, threading.Event()
+
+    def cancel(self):
+        """Close the connection at once; run() then ends and returns what is done."""
+        self._stop.set()
+        self._close()
+
+    def use(self, sftp):
+        """The connection to close. If "cancel" came while it was being made, it is closed here."""
+        self.sftp = sftp
+        if self.cancelled():
+            self._close()
+
+    def _close(self):
+        if self.sftp:
+            try:
+                self.sftp.p.kill()
+            except OSError:                      # already ended
+                pass
+
+    def cancelled(self):
+        return self._stop.is_set()
+
+    def wait(self, seconds):
+        self._stop.wait(seconds)
+
+
+_thread = threading.local()                      # .job: the Job of this thread, if it has one
+
+
+def print(*args, **kwargs):
+    """As the usual print, but the messages of a Job go to its list."""
+    job = getattr(_thread, "job", None)
+    if job:
+        job.lines.append(" ".join(map(str, args)))
+    else:
+        builtins.print(*args, **kwargs)
 
 
 RETRY = {"no_connect", "server_cut", "timeout"}   # may pass by themselves: try again later
@@ -512,21 +556,27 @@ def ssh_command(user, key, host=HOST, port=22, debug=False):
         "-l", user, "-s", "--", host, "sftp"]
 
 
-def connect(cmd, tries, wait, debug=False):
+def connect(cmd, tries, wait, debug=False, job=None):
     """Log in. JAXA sometimes drops the first greeting: such failures are tried again
     after `wait` s; others (key refused, unknown server key ...) stop at once."""
+    job = job or Job()
     for k in range(1, tries + 1):
+        if job.cancelled():
+            raise GetError("cancelled")
         t0 = time.time()
         print(f"Connecting, try {k} of {tries} at {time.strftime('%H:%M:%S')}", flush=True)
         try:
             s = Sftp(cmd, debug)
         except OSError as e:                             # ssh could not be started
             raise GetError("no_ssh", f"{type(e).__name__}: {e}") from None
+        job.use(s)
         try:
             s.hello()
             print(f"  login OK ({time.time() - t0:.1f} s)", flush=True)
             return s
         except Exception as e:
+            if job.cancelled():
+                raise GetError("cancelled") from None
             time.sleep(0.3)                              # let ssh's last words arrive
             said = list(s.said)
             kind = ssh_reason(said) or ("timeout" if "no reply" in str(e) else "server_cut")
@@ -535,7 +585,7 @@ def connect(cmd, tries, wait, debug=False):
             if kind not in RETRY or k == tries:
                 raise GetError(kind, detail) from None
             print(f"  waiting {wait} s", flush=True)
-            time.sleep(wait)
+            job.wait(wait)                               # "cancel" ends the waiting
 
 
 class RemoteFile(io.RawIOBase):
@@ -1089,15 +1139,18 @@ def _there(inst, p, have):
 
 def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], out_dir=None,
         tries=3, wait=120, debug=False, host=HOST, port=22, host_key=HOST_KEY,
-        max_mb=MAX_PASS_MB):
-    """Download the area of every pass in `passes`.
+        max_mb=MAX_PASS_MB, job=None):
+    """Download the area of every pass in `passes`. job: a Job, if another thread may stop it;
+    then the finished passes stay, the pass being read leaves no file, and "left" in the summary
+    is the number of passes not downloaded.
     Returns a summary: {"files": [...], "passes": [{"pass", "status", "kind", "detail",
     "files", "have"}], "mb": ..., "login": True if the server was used}; status is "written",
     "have" (all channels already saved: not downloaded), "skipped" (kind no_pixel / low_cover)
     or "failed" (kind = reason code). "have" of a pass = {channel: file} already saved. If the connection is lost and a new login fails, the
     remaining passes are "failed" too. Raises GetError if nothing can be done at all
     (first login fails, key refused, unknown server key ...)."""
-    out = {"files": [], "passes": [], "mb": 0.0, "login": False}
+    out = {"files": [], "passes": [], "mb": 0.0, "login": False, "left": 0}
+    job = job or Job()
     if not passes:
         print("No pass to download.")
         return out
@@ -1118,14 +1171,21 @@ def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], ou
         raise GetError("write", f"{out_dir}: {e}") from None
     cmd = ssh_command(user, key, host, port, debug)
     t0, got = time.time(), 0
-    s = connect(cmd, tries, wait, debug)
-    out["login"] = True
-    lost = None                                  # GetError of a later login that failed
+    lost, s = None, None                         # lost: GetError of a later login that failed
+    try:
+        s = connect(cmd, tries, wait, debug, job)
+        out["login"] = True
+    except GetError:
+        if not job.cancelled():
+            raise
     try:
         for i, (p, have) in enumerate(zip(passes, haves), 1):
             todo = [c for c in chans if c not in have]
             if not todo:
                 out["passes"].append(_there(inst, p, have))
+                continue
+            if job.cancelled():
+                out["left"] += 1
                 continue
             print(f"[{i}/{len(passes)}] {p['t']:%Y-%m-%d %H:%M} "
                   f"{pass_name(inst, p).strip()}  {p['id']}", flush=True)
@@ -1146,7 +1206,7 @@ def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], ou
                         s.nbytes = s.nreads = b0 = n0 = 0
                         s.quit()
                         try:
-                            s = connect(cmd, tries, wait, debug)
+                            s = connect(cmd, tries, wait, debug, job)
                         except GetError as e:
                             lost = e
                             raise
@@ -1159,23 +1219,33 @@ def run(user, key, area, chans, min_cover, passes, inst=INSTRUMENTS["AMSR3"], ou
                         print(f"  {r} - skipped")
                     break
                 except GetError as e:
+                    if job.cancelled():
+                        break
                     rec.update(kind=e.kind, detail=e.detail)
                     print(f"  FAILED: {why(e.kind)}", flush=True)
                     break
                 except Exception as e:                  # connection lost during the pass
+                    if job.cancelled():
+                        break
                     rec.update(kind="server_cut" if not s.timed_out else "timeout",
                                detail="\n".join([f"{type(e).__name__}: {e}"] + list(s.said)[-5:]))
                     print(f"  FAILED: {type(e).__name__}: {e}", flush=True)
                     s.drop()                            # never go on with a doubtful connection
+            if job.cancelled() and rec["status"] == "failed":     # stopped in this pass
+                out["left"] += 1
+                continue
             out["passes"].append(rec)
             out["files"] += rec["files"]
             print(f"  read {(s.nbytes - b0) / 1e6:.2f} MB in {s.nreads - n0} pieces, "
                   f"{time.time() - ta:.0f} s", flush=True)
     finally:
-        got += s.nbytes
-        s.quit()
+        if s:
+            got += s.nbytes
+            s.quit()
         out["mb"] = got / 1e6
     n = {k: sum(r["status"] == k for r in out["passes"]) for k in ("written", "have", "skipped", "failed")}
+    if out["left"]:
+        print(f"Cancelled: {out['left']} passes not downloaded.")
     print(f"Done: {n['written']} written, {n['have']} already there, {n['skipped']} skipped, {n['failed']} failed "
           f"of {len(passes)} passes; {len(out['files'])} files in {out_dir}; "
           f"read {out['mb']:.2f} MB in {time.time() - t0:.0f} s. Nothing overwritten.", flush=True)

@@ -62,6 +62,10 @@ LOGIN = os.path.join(HERE, "data", "download_login.json")  # user name + key pat
 LANGS = {"en": "English", "ru": "Русский"}
 PYTHON = "py" if os.name == "nt" else "python3"  # how the commands shown in the Cyclone tab start
 FIRST_DATA = dt.date(2012, 7, 1)  # earliest day in the date fields: AMSR2 data start in July 2012
+# number fields for places, and how many digits fit before and after the point: end of the field's key -> digits
+LAT = {"min_value": -90.0, "max_value": 90.0, "step": 0.1, "format": "%.2f"}
+LON = {"min_value": -180.0, "max_value": 180.0, "step": 0.1, "format": "%.2f"}
+DIGITS = {"lat": (2, 2), "s": (2, 2), "n": (2, 2), "lon": (3, 2), "w": (3, 2), "e": (3, 2), "r": (4, 0), "gap": (4, 0)}
 # After Exit. A browser lets a page close its own tab only if nothing else was opened in that tab
 # before; otherwise it does nothing and the message stays. The page itself has to ask: Chrome does
 # not accept it from the frame this script runs in.
@@ -319,6 +323,11 @@ def _tick_buttons(place, tab, ticks):
               disabled=not ticks.any(), width="stretch")
 
 
+def today_utc():
+    """Last day in the date fields."""
+    return dt.datetime.now(dt.timezone.utc).date()
+
+
 def date_inputs(prefix, first, last):
     """First and last day, same fields in every tab (keys start with prefix), as in Lerma.
     first, last: the days shown at the start. Returns the two chosen days."""
@@ -333,9 +342,10 @@ def date_inputs(prefix, first, last):
 
     # Streamlit's own lower limit is only ten years back
     c1, c2 = st.columns(2)
-    d0 = c1.date_input(L["get_start"], format="DD/MM/YYYY", min_value=FIRST_DATA, key=k0,
+    d0 = c1.date_input(L["get_start"], format="DD/MM/YYYY", min_value=FIRST_DATA, max_value=today_utc(), key=k0,
                        on_change=_sync_last)
-    d1 = c2.date_input(L["get_end"], format="DD/MM/YYYY", min_value=FIRST_DATA, key=k1)
+    d1 = c2.date_input(L["get_end"], format="DD/MM/YYYY", min_value=FIRST_DATA, max_value=today_utc(),
+                       key=k1)
     return d0, d1
 
 
@@ -347,18 +357,18 @@ def area_inputs(prefix):
     if form == 0:
         cw, ce, cs, cn = st.columns(4)
         args = {"box": [
-            cw.number_input(L["west"], value=52.3, step=0.1, format="%.2f", key=f"{prefix}_w"),
-            ce.number_input(L["east"], value=55.2, step=0.1, format="%.2f", key=f"{prefix}_e"),
-            cs.number_input(L["south"], value=40.2, step=0.1, format="%.2f", key=f"{prefix}_s"),
-            cn.number_input(L["north"], value=42.7, step=0.1, format="%.2f", key=f"{prefix}_n")]}
+            cw.number_input(L["west"], value=52.3, key=f"{prefix}_w", **LON),
+            ce.number_input(L["east"], value=55.2, key=f"{prefix}_e", **LON),
+            cs.number_input(L["south"], value=40.2, key=f"{prefix}_s", **LAT),
+            cn.number_input(L["north"], value=42.7, key=f"{prefix}_n", **LAT)]}
     else:
         for k, v in (("lon", 53.6), ("lat", 41.3), ("r", 60.0)):   # the Cyclone tab can set them
             st.session_state.setdefault(f"{prefix}_{k}", v)
         cx, cy, cr = st.columns(3)
         args = {"circle": [
-            cx.number_input(L["get_lon"], step=0.1, format="%.2f", key=f"{prefix}_lon"),
-            cy.number_input(L["get_lat"], step=0.1, format="%.2f", key=f"{prefix}_lat"),
-            cr.number_input(L["get_radius"], step=5.0, format="%.0f", key=f"{prefix}_r")]}
+            cx.number_input(L["get_lon"], key=f"{prefix}_lon", **LON),
+            cy.number_input(L["get_lat"], key=f"{prefix}_lat", **{**LAT, "min_value": -85.0, "max_value": 85.0}),
+            cr.number_input(L["get_radius"], 1.0, 2000.0, step=5.0, format="%.0f", key=f"{prefix}_r")]}
     try:
         return amsr3_get.Area(**args)
     except ValueError:
@@ -424,6 +434,36 @@ with st.sidebar:
   }} catch (e) {{}}
 }})();
 </script>""", unsafe_allow_javascript=True)
+    # Streamlit cannot limit the digits of a number field, so the page does it. It knows the field by its
+    # key: a digit too many is not taken; of a pasted number the extra digits after the point are cut.
+    st.html(r"""<span class="coin-cal-locale"></span>
+<script>
+(function () {
+  if (window.coinDigits) return;
+  window.coinDigits = true;
+  var digits = DIGITS, before = new WeakMap();
+  function rule(el) {
+    var box = el.closest && el.closest(".stNumberInput"), own = box && box.closest("[class*='st-key-']");
+    var key = own && /st-key-\w+_([a-z]+)(\s|$)/.exec(own.className);
+    return key && digits[key[1]];
+  }
+  function fits(text, r) {
+    var m = /^-?(\d*)(\.(\d*))?$/.exec(text);
+    return m && m[1].length <= r[0] && (m[2] ? r[1] > 0 && m[3].length <= r[1] : true);
+  }
+  document.addEventListener("beforeinput", function (ev) {
+    if (rule(ev.target) && ev.target.value !== "") before.set(ev.target, ev.target.value);
+  }, true);
+  document.addEventListener("input", function (ev) {
+    var el = ev.target, r = rule(el), text = el.value;
+    if (!r || fits(text, r)) return;
+    if (ev.inputType !== "insertText")
+      text = text.replace(/\.\d*$/, function (p) { return r[1] ? p.slice(0, r[1] + 1) : ""; });
+    if (!fits(text, r)) text = before.get(el) || "";
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, text);
+  }, true);
+})();
+</script>""".replace("DIGITS", json.dumps(DIGITS)), unsafe_allow_javascript=True)
     st.markdown("---")
     st.caption(f"Coincidence {VERSION}")
     st.caption(L["folder"](HERE))
@@ -582,7 +622,7 @@ with tab_gmi:
         c1, c2 = st.columns([2, 1])
         gs_pairs = c1.selectbox(L["gs_pairs"], [""] + files("*pairs*.csv", "pairs"), key="gs_pairs",
                                 format_func=lambda n: n or L["gs_no_pairs"])
-        gs_gap = c2.number_input(L["gs_gap"], min_value=1, value=90, step=5, key="gs_gap",
+        gs_gap = c2.number_input(L["gs_gap"], min_value=1, max_value=1440, value=90, step=5, key="gs_gap",
                                  disabled=not gs_pairs)
         if g1 < g0:
             st.error(L["get_bad_dates"])
@@ -726,14 +766,15 @@ with tab_map:
             if not last:
                 st.session_state["_box_whole"] = [st.session_state[k] for k in keys]
             for k, v in zip(keys, subset[1] if subset else st.session_state["_box_whole"]):
-                st.session_state[k] = v
+                end = 180.0 if k in ("box_w", "box_e") else 90.0      # the fields take nothing beyond
+                st.session_state[k] = max(-end, min(end, float(v)))
             st.session_state["_box_of"] = box_of
         st.markdown(L["box"])
         cw, ce, cs, cn = st.columns(4)
-        W = cw.number_input(L["west"], step=0.1, format="%.2f", key="box_w")
-        E = ce.number_input(L["east"], step=0.1, format="%.2f", key="box_e")
-        S = cs.number_input(L["south"], step=0.1, format="%.2f", key="box_s")
-        N = cn.number_input(L["north"], step=0.1, format="%.2f", key="box_n")
+        W = cw.number_input(L["west"], key="box_w", **LON)
+        E = ce.number_input(L["east"], key="box_e", **LON)
+        S = cs.number_input(L["south"], key="box_s", **LAT)
+        N = cn.number_input(L["north"], key="box_n", **LAT)
 
         go = st.session_state.pop("_map_go", False)      # sent here by "Show the map", "Previous", "Next"
         if go and not chans:                             # damaged file: no old map under its message
@@ -932,8 +973,8 @@ with tab_get:
     if not (short and user and keyfile and (user, keyfile) == load_login()
             and st.session_state.get("_msg_get", ("",))[0] != "stop"):
         cu, ck = st.columns(2)
-        user = cu.text_input(L["get_user"], key="get_user")
-        keyfile = ck.text_input(L["get_key"], help=L["get_key_help"], key="get_keyfile")
+        user = cu.text_input(L["get_user"], max_chars=64, key="get_user")
+        keyfile = ck.text_input(L["get_key"], max_chars=260, help=L["get_key_help"], key="get_keyfile")
         keyfile = keyfile.strip().strip('"')  # Windows "Copy as path" adds quotes
     out_dir = inst["out"]
     if not short:
@@ -1703,7 +1744,7 @@ with tab_cyclone:
     cy_lat = c1.number_input(L["cy_lat"], -90.0, 90.0, 56.0, step=0.5, format="%.2f", key="cy_lat")
     cy_lon = c2.number_input(L["cy_lon"], -180.0, 360.0, 170.5, step=0.5, format="%.2f", key="cy_lon")
     cy_day = c3.date_input(L["cy_day"], dt.date(2026, 11, 29), format="DD/MM/YYYY",
-                           min_value=FIRST_DATA, key="cy_day")
+                           min_value=FIRST_DATA, max_value=today_utc(), key="cy_day")
     cy_time = c4.time_input(L["cy_time"], dt.time(14, 0), step=3600, key="cy_time")
     if st.button(L["cy_follow"], type="primary", key="cy_btn"):
         if "_cy_load" not in st.session_state:

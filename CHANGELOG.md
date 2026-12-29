@@ -20,6 +20,7 @@ What changed for users, newest first.
 - Exit: the program now always stops. Before, it could go on running unseen after the browser tab had closed, and the next start then showed the old copy.
 
 ### Changed
+- All tabs: the fields take only values that make sense. Latitude and longitude have at most 2 digits after the point and stay on the globe; the radius is 1-2000 km, the time gap at most 1440 minutes, and dates end today (UTC). A digit too many is not taken.
 - Cyclone tab: the lines of latitude and longitude on the cloud picture are darker, with a thin white edge, so that they are seen on any cloud colour.
 - Cyclone tab and Download tab: a new list of passes starts with nothing ticked. "Select all" ticks them all.
 - Interface: the language chosen last is remembered for the next start (`data/interface.json`).

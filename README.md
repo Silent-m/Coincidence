@@ -222,12 +222,13 @@ The interface can be used from this computer only. Tabs:
   If the pressure is missing, "Download ERA5 and JMA" gets it. While ERA5 is
   still waiting in its queue, a rough first path from JMA (every 6 hours,
   needs `eccodes`) is shown.
-  After "Accept this path", "Find passes" lists the passes of AMSR2, AMSR3 and
+  After "Accept this path", "Search passes" lists the passes of AMSR2, AMSR3 and
   GMI with the moving centre inside their swath, each with a small map, the
   pressure and the part covered within 500 km; passes up to 30 minutes before the
   first or after the last hour of the path count too (needs the internet, no account;
   no data are downloaded).
-  "Draw the picture" makes one map for the time of the chosen pass from files in
+  "Draw the picture" makes one map for the time of the chosen pass, or for a
+  time typed by hand inside the path (no list of passes needed), from files in
   `data`: clouds (`himawari_get.py`, or `meteosat_get.py` where Himawari-9
   does not see the centre; at most 30 minutes from the pass), pressure
   lines of ERA5 and of JMA, wind (`ascat_get.py`, at most 6 hours) and centres.

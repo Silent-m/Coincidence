@@ -5,6 +5,7 @@ What changed for users, newest first.
 ## Unreleased
 
 ### Added
+- Cyclone tab: the picture can also be made for a time typed by hand, inside the hours of the path. No list of passes is needed, so it works when JAXA's catalogue does not answer.
 - Cyclone tab: where Himawari-9 does not see the cyclone, the picture shows the clouds from Meteosat. A button downloads the missing image.
 - `meteosat_get.py`: downloads one infrared channel of Meteosat over an area (about 1-2 MB). The size is shown before the download. EUMETSAT account needed.
 - "Advanced settings": "Remember keys and passwords on this computer" (Windows, off at first) keeps the EUMETSAT and NASA Earthdata logins in the Windows Credential Manager; "Delete saved logins" removes them.

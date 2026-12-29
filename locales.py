@@ -277,9 +277,10 @@ _T = {
       "a map and a table show the path of its centre in the ERA5 pressure. If the "
       "pressure is not in the folder, one button downloads it, together with JMA pressure: "
       "a rough first path from JMA appears while ERA5 is still waiting. When you "
-      "have accepted the path, \"Find passes\" lists the passes of AMSR2, AMSR3 and GMI over "
+      "have accepted the path, \"Search passes\" lists the passes of AMSR2, AMSR3 and GMI over "
       "the moving centre; tick the ones you need. \"Draw the picture\" "
-      "makes a map for the time of the chosen pass: clouds, pressure lines, wind and centres; "
+      "makes a map for the time of the chosen pass, or for a time typed by hand (no list of passes "
+      "needed): clouds, pressure lines, wind and centres; "
       "each layer can be hidden. Under it are four small maps from ERA5: water vapour, cloud "
       "water, precipitation in one hour and in 24 hours. The last button of the tab opens the "
       "Download tab for the satellite data of the chosen pass, with a circle around the centre; "
@@ -437,6 +438,12 @@ _T = {
   "cy_ticked":    lambda n, m: f"Ticked: {n} of {m}.",
   "cy_tick_one":  "Tick a pass to draw its picture or download its data.",
   "cy_pick":      "Chosen pass (for the picture and the download)",
+  "cy_for":       "Picture for",
+  "cy_for_opts":  ["a pass from the list", "a time typed by hand"],
+  "cy_for_none":  ("There is no pass to choose yet. Search the passes, or choose \"a time typed by hand\": "
+                   "that needs no catalogue."),
+  "cy_at_help":   lambda a, b: f"The time must lie inside the path: from {a:%d.%m.%Y %H:%M} to {b:%d.%m.%Y %H:%M} UTC.",
+  "cy_at_out":    "This time is outside the path. Give a time inside it.",
   "cy_dl":        lambda inst: f"⬇️ Download the {inst} data of this pass",
   "cy_dl_help":   ("Brightness temperatures; the picture of the cyclone does not need them. Opens the Download "
                    "tab with this pass and a circle around the centre filled in. Nothing is downloaded yet."),
@@ -444,7 +451,8 @@ _T = {
                              if r else "This pass cannot be downloaded here: the centre is too close to the 180° "
                              "meridian, which the Download tab cannot cross."),
   "cm_head":      "Picture of the cyclone",
-  "cm_help":      ("Clouds, pressure lines, wind and centres on one map, for the time of the chosen pass. "
+  "cm_help":      ("Clouds, pressure lines, wind and centres on one map, for the time of the chosen pass or the time "
+                   "typed by hand. "
                    "Only files already in the folder data are used."),
   "cm_draw":      "🌀 Draw the picture",
   "cm_drawing":   "Reading the files and drawing…",
@@ -835,7 +843,8 @@ _T = {
       "Когда вы примете траекторию, кнопка «Найти пролёты» покажет пролёты AMSR2, AMSR3 и GMI над "
       "движущимся центром. Отметьте те, которые вам нужны. "
       "Кнопка «Построить карту циклона» показывает облачность, изобары, "
-      "ветер и центры на время выбранного пролёта; каждый слой можно скрыть. Под ней — четыре "
+      "ветер и центры на время выбранного пролёта или на время, заданное вручную (список пролётов для "
+      "этого не нужен); каждый слой можно скрыть. Под ней — четыре "
       "небольшие карты по данным ERA5: водяной пар, вода в облаках, осадки за час и за сутки. Последняя "
       "кнопка открывает вкладку «Загрузка», чтобы загрузить спутниковые данные выбранного пролёта в "
       "круге вокруг центра циклона; для карты циклона они не нужны.\n\n"
@@ -1005,6 +1014,13 @@ _T = {
   "cy_ticked":    lambda n, m: f"Отмечено пролётов: {n} из {m}.",
   "cy_tick_one":  "Отметьте пролёт, чтобы построить карту циклона или загрузить данные.",
   "cy_pick":      "Выбранный пролёт (для карты циклона и загрузки)",
+  "cy_for":       "На какое время строить карту циклона",
+  "cy_for_opts":  ["на время пролёта из списка", "на время, заданное вручную"],
+  "cy_for_none":  ("Выбирать пока не из чего: пролётов в списке нет. Нажмите «Найти пролёты» или выберите "
+                   "«на время, заданное вручную» — каталог для этого не нужен."),
+  "cy_at_help":   lambda a, b: (f"Время должно быть в пределах траектории: с {a:%d.%m.%Y %H:%M} "
+                                f"по {b:%d.%m.%Y %H:%M} UTC."),
+  "cy_at_out":    "Это время за пределами траектории. Задайте время в её пределах.",
   "cy_dl":        lambda inst: f"⬇️ Загрузить данные {inst} этого пролёта",
   "cy_dl_help":   ("Это радиояркостные температуры; для карты циклона они не нужны. "
                    "Откроется вкладка «Загрузка», где уже будут заданы этот пролёт и круг вокруг центра "
@@ -1014,7 +1030,8 @@ _T = {
                              if r else "Загрузить этот пролёт здесь нельзя: центр слишком близко к меридиану 180°, "
                              "а вкладка «Загрузка» не работает с районами, которые его пересекают."),
   "cm_head":      "Карта циклона",
-  "cm_help":      ("Облачность, изобары, ветер и центры на одной карте на время выбранного пролёта. "
+  "cm_help":      ("Облачность, изобары, ветер и центры на одной карте на время выбранного пролёта или на время, "
+                   "заданное вручную. "
                    "Используются только файлы, которые уже есть в папке data."),
   "cm_draw":      "🌀 Построить карту циклона",
   "cm_drawing":   "Читаю файлы и строю карту…",

@@ -393,7 +393,7 @@ def _job_stop(job):
 def _keep_choices():
     for k in list(st.session_state):
         if (k in ("ps_form", "gs_form", "get_form", "pairs_pass", "gs_pairs", "map_set", "map_track",
-                  "map_scale", "map_region", "cy_pick")
+                  "map_scale", "map_region", "cy_pick", "cy_for")
                 or str(k).startswith(("get_chans_", "map_nc_", "map_ch_", "cm_on_"))):
             st.session_state[k] = st.session_state[k]
 
@@ -1787,6 +1787,33 @@ def _saved_list():
                 _remove_dialog(e)
 
 
+def _typed_time(path):
+    """Day and time (UTC) typed by hand for the picture. Returns the time, or None while it is outside
+    the hours of the path. A new path starts with the time that was given for "Follow"; after that
+    the typed time is kept (_cy_at), also while the fields are not shown."""
+    rows = path["rows"]
+    span = rows[0]["t"], rows[-1]["t"]
+    first, last = cyclone.utc(span[0]), cyclone.utc(span[1])
+    kept = st.session_state.get("_cy_at")
+    if not kept or kept[0] != span:              # a new path: the time that was given for "Follow"
+        start = cyclone.utc(rows[path["start"]]["t"])
+        kept = span, start.date(), start.time().replace(second=0, microsecond=0)
+        st.session_state.pop("cy_at_day", None)
+    if not {"cy_at_day", "cy_at_time"} <= set(st.session_state):     # new, or not shown for a while
+        st.session_state.update({"cy_at_day": kept[1], "cy_at_time": kept[2]})
+    c1, c2, _ = st.columns([1, 1, 2])
+    day = c1.date_input(L["cy_day"], format="DD/MM/YYYY", min_value=first.date(), max_value=last.date(),
+                        key="cy_at_day")
+    clock = c2.time_input(L["cy_time"], step=600, key="cy_at_time")
+    st.caption(L["cy_at_help"](first, last))
+    st.session_state["_cy_at"] = span, day, clock
+    when = dt.datetime.combine(day, clock, tzinfo=dt.timezone.utc)
+    if not first <= when <= last:
+        st.warning(L["cy_at_out"])
+        return None
+    return when
+
+
 with tab_cyclone:
     _saved_list()
     st.caption(L["cy_help"])
@@ -1854,6 +1881,7 @@ with tab_cyclone:
             for k in ("fail", "unsaved"):
                 if k in cy:
                     _show_stop(*cy[k])
+            ticked = []                          # the ticked passes, for the picture and the download
             if "passes" in cy:
                 passes, unknown, maps, mb, saved = cy["passes"]
                 (st.markdown if passes else st.info)(
@@ -1891,16 +1919,24 @@ with tab_cyclone:
                     _tick_buttons(buttons, "cy", table["tick"])
                     st.caption(L["cy_ticked"](int(table["tick"].sum()), len(passes)))
                     ticked = [i for i, t in enumerate(table["tick"]) if t]
-                    if not ticked:
-                        st.info(L["cy_tick_one"])
-                    else:
-                        pick = st.selectbox(
-                            L["cy_pick"], ticked, key="cy_pick",
-                            format_func=lambda i: f"{data['time'][i]} UTC, {data['inst'][i]}, {data['pass'][i]}")
-                        _cyclone_picture(cy, passes[pick])
-                        st.markdown("---")
-                        r = _download_radius(passes[pick])
-                        st.button(L["cy_dl"](passes[pick]["inst"]), key="cy_dl", on_click=_to_download, args=(passes[pick],),
-                                  disabled=r < 100, help=L["cy_dl_help"])
-                        if r < cyclone.AROUND_KM:
-                            st.caption(L["cy_dl_180"](r if r >= 100 else 0))
+            # the picture: for a pass of the list, or for a time typed by hand (needs no list, so no catalogue)
+            st.session_state.setdefault("cy_for", 0)
+            by_hand = st.radio(L["cy_for"], [0, 1], format_func=lambda i: L["cy_for_opts"][i], horizontal=True,
+                               key="cy_for")       # stored as integer, language-independent
+            if by_hand:
+                when = _typed_time(path)
+                if when:
+                    _cyclone_picture(cy, {"t": when})
+            elif not ticked:
+                st.info(L["cy_tick_one"] if cy.get("passes", [None])[0] else L["cy_for_none"])
+            else:
+                pick = st.selectbox(
+                    L["cy_pick"], ticked, key="cy_pick",
+                    format_func=lambda i: f"{data['time'][i]} UTC, {data['inst'][i]}, {data['pass'][i]}")
+                _cyclone_picture(cy, passes[pick])
+                st.markdown("---")
+                r = _download_radius(passes[pick])
+                st.button(L["cy_dl"](passes[pick]["inst"]), key="cy_dl", on_click=_to_download, args=(passes[pick],),
+                          disabled=r < 100, help=L["cy_dl_help"])
+                if r < cyclone.AROUND_KM:
+                    st.caption(L["cy_dl_180"](r if r >= 100 else 0))

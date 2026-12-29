@@ -21,6 +21,7 @@ What changed for users, newest first.
 
 ### Changed
 - All tabs: the fields take only values that make sense. Latitude and longitude have at most 2 digits after the point and stay on the globe; the radius is 1-2000 km, the time gap at most 1440 minutes, and dates end today (UTC). A digit too many is not taken.
+- All tabs: while a field is red (value not accepted), the search, follow, draw and download buttons of that tab wait, and a message names the field. Before, the program went on with the last good value.
 - Cyclone tab: the lines of latitude and longitude on the cloud picture are darker, with a thin white edge, so that they are seen on any cloud colour.
 - Cyclone tab and Download tab: a new list of passes starts with nothing ticked. "Select all" ticks them all.
 - Interface: the language chosen last is remembered for the next start (`data/interface.json`).

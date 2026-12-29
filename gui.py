@@ -66,6 +66,10 @@ FIRST_DATA = dt.date(2012, 7, 1)  # earliest day in the date fields: AMSR2 data 
 LAT = {"min_value": -90.0, "max_value": 90.0, "step": 0.1, "format": "%.2f"}
 LON = {"min_value": -180.0, "max_value": 180.0, "step": 0.1, "format": "%.2f"}
 DIGITS = {"lat": (2, 2), "s": (2, 2), "n": (2, 2), "lon": (3, 2), "w": (3, 2), "e": (3, 2), "r": (4, 0), "gap": (4, 0)}
+# buttons that wait while a field in their tab is red (start of the button's key): without this the program
+# would go on with the last good value, not with the one that is seen
+WAIT = ["ps_btn", "gs_btn", "map_draw", "map_prev", "map_next", "get_search_btn", "get_go_btn", "cy_btn",
+        "cy_load_btn", "cy_pass_btn", "cy_pass_again", "cm_draw", "cm_load_"]
 # After Exit. A browser lets a page close its own tab only if nothing else was opened in that tab
 # before; otherwise it does nothing and the message stays. The page itself has to ask: Chrome does
 # not accept it from the frame this script runs in.
@@ -464,6 +468,52 @@ with st.sidebar:
   }, true);
 })();
 </script>""".replace("DIGITS", json.dumps(DIGITS)), unsafe_allow_javascript=True)
+    # Only the page knows that a field is red. It stops the click, names the field and goes to it.
+    st.html(r"""<span class="coin-cal-locale"></span>
+<script>
+(function () {
+  window.coinRedText = TEXT;                     // new after a change of the language
+  if (window.coinRed) return;
+  window.coinRed = true;
+  var wait = WAIT, note = null, timer = 0;
+  function waits(button) {
+    for (var el = button; el; el = el.parentElement)
+      for (var name of el.classList)
+        if (name.startsWith("st-key-")) return wait.some(function (k) { return name.startsWith("st-key-" + k); });
+    return false;
+  }
+  function red(box) {
+    var v = box.matches(".stNumberInput") && box.querySelector("input").validity;
+    return v && (v.badInput || v.rangeOverflow || v.rangeUnderflow) ||
+      box.querySelector("[aria-invalid='true'], [data-invalid='true']");
+  }
+  function hide() { if (note) note.remove(); note = null; }
+  document.addEventListener("click", function (ev) {
+    var button = ev.target.closest && ev.target.closest("button"), tab = button && button.closest("[role='tabpanel']");
+    hide();
+    if (!tab || !waits(button)) return;
+    var box = Array.from(tab.querySelectorAll(".stNumberInput, .stDateInput, .stTimeInput")).find(red);
+    if (!box) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    var label = box.querySelector("[data-testid='stWidgetLabel']"), at = button.getBoundingClientRect();
+    note = document.createElement("div");
+    note.setAttribute("role", "alert");
+    note.className = "coin-red-note";
+    note.textContent = window.coinRedText.replace("{}", label ? label.innerText.trim() : "");
+    note.style.cssText = "position:fixed; z-index:1000000; max-width:26rem; padding:.6rem .9rem; border-radius:.5rem;" +
+      "background:#fff3cd; color:#3d2f00; border:1px solid #d9b44a; box-shadow:0 2px 8px rgba(0,0,0,.25);" +
+      "left:" + Math.max(8, at.left) + "px; top:" + Math.min(at.bottom + 6, window.innerHeight - 90) + "px";
+    document.body.append(note);
+    var field = box.querySelector("[role='spinbutton'], input");
+    if (field) field.focus({preventScroll: false});
+    clearTimeout(timer);
+    timer = setTimeout(hide, 7000);
+  }, true);
+  document.addEventListener("input", hide, true);
+})();
+</script>""".replace("TEXT", json.dumps(L["red_field"])).replace("WAIT", json.dumps(WAIT)),
+            unsafe_allow_javascript=True)
     st.markdown("---")
     st.caption(f"Coincidence {VERSION}")
     st.caption(L["folder"](HERE))

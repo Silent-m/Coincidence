@@ -162,6 +162,7 @@ _T = {
   "get_out":      lambda p: f"Files are written to `{p}`.",
   "get_bad_area": "Check the area: West < East, South < North, radius 1–2000 km.",
   "get_bad_dates": "The last day must not be before the first day.",
+  "red_field":    "Correct the red field first: “{}”.",
   "get_search":   "🔍 Search passes",
   "get_searching": "Asking the JAXA catalogue…",
   "get_found":    lambda n: f"Passes found: {n}. Times are estimates.",
@@ -708,6 +709,7 @@ _T = {
   "get_bad_area": ("Проверьте границы района: западная должна быть меньше восточной, южная — меньше "
                    "северной, радиус — от 1 до 2000 км."),
   "get_bad_dates": "Последний день не может быть раньше первого.",
+  "red_field":    "Сначала исправьте поле, выделенное красным: «{}».",
   "get_search":   "🔍 Найти пролёты",
   "get_searching": "Идёт поиск в каталоге JAXA…",
   "get_found":    lambda n: f"Найдено пролётов: {n}. Время указано приближённо.",

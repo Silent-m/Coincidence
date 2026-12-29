@@ -18,6 +18,13 @@ _T = {
                    "download buttons in the Cyclone tab and the Download tab use the internet. "
                    "The rest only shows files already in the folder."),
   "adv":          "⚙️ Advanced settings",
+  "adv_remember": "Remember keys and passwords on this computer",
+  "adv_remember_help": ("For EUMETSAT (Meteosat images) and NASA Earthdata (ASCAT wind). You type them once, in "
+                        "the window of the download command. Windows then keeps them, encrypted, in its Credential "
+                        "Manager; nothing secret is written into the project folder. Any program of your Windows "
+                        "user can read them."),
+  "adv_forget":   "Delete saved logins",
+  "adv_remember_msg": {"gone": "The saved logins are deleted.", "fail": "This did not work. Nothing else was changed."},
   "adv_gmi":      "Where to search for GMI passes",
   "adv_gmi_help": ("JAXA is the usual choice. NASA lists the same passes; use it if JAXA does "
                    "not answer. The covered part of the area can differ, because the two "
@@ -44,8 +51,7 @@ _T = {
   "ps_cover":     "Smallest part of the area inside each pass (AMSR2 and AMSR3), %",
   "ps_search":    "🔍 Search pairs",
   "ps_running":   "Asking the JAXA catalogue (one request per month and instrument)…",
-  "ps_saved":     lambda name, n: (f"Pairs found: {n}. Saved as `{name}` "
-                                   "(an existing file is never replaced)."),
+  "ps_saved":     lambda name, n: (f"Pairs found: {n}. Saved as `{name}`."),
   "ps_area":      lambda t: f"Area: {t}",
   "gap":          "Time gap between AMSR2 and AMSR3, minutes (absolute value)",
   "pass":         "Pass",
@@ -75,8 +81,7 @@ _T = {
   "gs_no_pairs":  "No comparison",
   "gs_gap":       "Close = at most … minutes from both",
   "gs_running":   lambda src: f"Asking the {src} catalogue…",
-  "gs_saved":     lambda name, n: (f"GMI passes found: {n}. Saved as `{name}` "
-                                   "(an existing file is never replaced)."),
+  "gs_saved":     lambda name, n: (f"GMI passes found: {n}. Saved as `{name}`."),
   "gs_only":      "Only passes close to both AMSR2 and AMSR3",
   # map
   "map_help":     ("Brightness temperature, V and H polarisation, from a local AMSR3, AMSR2 "
@@ -104,7 +109,7 @@ _T = {
   "map_group":    lambda i, n: f"Map {i} of {n} from this download",
   "drawing":      "Reading the file and drawing…",
   "save":         "💾 Save PNG to the folder",
-  "saved":        lambda name: f"Saved as `{name}` (an existing file is never replaced).",
+  "saved":        lambda name: f"Saved as `{name}`.",
   "map_of":       lambda name: f"Map from `{name}`",
   "map_fail":     lambda name: f"The map could not be drawn: `{name}` is damaged or not the expected kind of file.",
   "scale":        "Colour scale",
@@ -154,7 +159,7 @@ _T = {
   "get_key":      "Private key file (full path)",
   "get_key_help": ("The key is read only by ssh and never saved. After a login that works, the user name "
                    "and this path are remembered on this computer (data/download_login.json)."),
-  "get_out":      lambda p: f"Files are written to `{p}` (an existing file is never replaced).",
+  "get_out":      lambda p: f"Files are written to `{p}`.",
   "get_bad_area": "Check the area: West < East, South < North, radius 1–2000 km.",
   "get_bad_dates": "The last day must not be before the first day.",
   "get_search":   "🔍 Search passes",
@@ -272,7 +277,7 @@ _T = {
       "pressure is not in the folder, one button downloads it, together with JMA pressure: "
       "a rough first path from JMA appears while ERA5 is still waiting. When you "
       "have accepted the path, \"Find passes\" lists the passes of AMSR2, AMSR3 and GMI over "
-      "the moving centre; untick the ones you do not need. \"Draw the picture\" "
+      "the moving centre; tick the ones you need. \"Draw the picture\" "
       "makes a map for the time of the chosen pass: clouds, pressure lines, wind and centres; "
       "each layer can be hidden. Under it are four small maps from ERA5: water vapour, cloud "
       "water, precipitation in one hour and in 24 hours. The last button of the tab opens the "
@@ -368,6 +373,26 @@ _T = {
   "cy_note":      ("Centre = lowest pressure on the ERA5 grid (0.25°), so the place moves in steps of up to "
                    "about 25 km. \"Another centre near\": a second clear low within 700 km; the path "
                    "does not jump to it."),
+  "cg_head":      "Pressure in the centre",
+  "cg_era5":      "ERA5, every hour",
+  "cg_jma":       "JMA (JRA-3Q), every 6 hours",
+  "cg_lowest":    lambda hpa, t: f"Lowest pressure: {hpa:.1f} hPa, {t} UTC",
+  "cg_window":    lambda hpa: f"Largest fall in 24 hours: {hpa:.1f} hPa",
+  "cg_limit":     lambda hpa, lat: f"Limit for an explosive cyclone at {lat:.1f}°: {hpa:.1f} hPa in 24 hours",
+  "cg_time":      lambda year: f"Time, UTC ({year})",
+  "cg_axis":      "Sea level pressure in the centre, hPa",
+  "cg_result":    lambda fall, a, b, limit, lat, ratio: (
+      f"Largest fall in 24 hours: **{fall:.1f} hPa**, from {a} to {b} UTC. Limit for an explosive cyclone at "
+      f"the mean latitude of these hours ({lat:.1f}°): {limit:.1f} hPa. Fall / limit = **{ratio:.2f}**: "
+      + ("**explosive**." if ratio >= 1 else "**not explosive** on this path.")),
+  "cg_short":     "The path is shorter than 24 hours, so the fall in 24 hours cannot be given.",
+  "cg_no_fall":   "On this path the pressure does not fall over any 24 hours.",
+  "cg_note":      ("Limit: 24 hPa × sin(latitude) / sin(60°) in 24 hours (Sanders and Gyakum, 1980). Only the hours "
+                   "of the path count: if it begins late, the real fall can be larger. ERA5 and JRA-3Q are models, "
+                   "not measurements. The JMA grid is coarse (1.25°), so its lowest pressure can be a little too high."),
+  "cg_no_jma":    "No JMA points: data\\jra3q has no JMA pressure of this low for these hours.",
+  "cg_library":   "No JMA points: the Python library eccodes is missing or does not start.",
+  "cg_saved":     lambda name: f"Saved as `{name}`.",
   "cy_accept":    "✔ Accept this path",
   "cy_accept_help": ("Check the path. If it is right, accept it: then you can search for the satellite "
                      "passes. If not, change the place or time and click \"Follow\" again. An accepted "
@@ -409,6 +434,7 @@ _T = {
       "pass": "Pass", "hpa": "Pressure, hPa", "lat": "Latitude, °", "lon": "Longitude, °",
       "cover": f"Covered within {km} km, %", "note": "Note"},
   "cy_ticked":    lambda n, m: f"Ticked: {n} of {m}.",
+  "cy_tick_one":  "Tick a pass to draw its picture or download its data.",
   "cy_pick":      "Chosen pass (for the picture and the download)",
   "cy_dl":        lambda inst: f"⬇️ Download the {inst} data of this pass",
   "cy_dl_help":   ("Brightness temperatures; the picture of the cyclone does not need them. Opens the Download "
@@ -426,13 +452,22 @@ _T = {
   "cm_title":     lambda t: f"Cyclone, {t} UTC",
   "cm_when":      lambda t, m: f"{t:%d.%m %H:%M} UTC" + (
                       f" ({_h_min(abs(m), 'h', 'min')} {'later' if m > 0 else 'earlier'})" if m else ""),
-  "cm_clouds":    "Cloud temperature, K (Himawari-9)",
+  "cm_clouds":    lambda sat: f"Cloud temperature, K ({sat})",
   "cm_era5":      "ERA5 pressure, every 4 hPa",
   "cm_jma":       "JMA pressure (JRA-3Q), every 4 hPa",
   "cm_wind":      "ASCAT wind (full barb 5 m/s, flag 25 m/s)",
   "cm_main":      "Main centre",
   "cm_second":    "Second centre",
   "cm_moved":     "Main centre at the time of the wind",
+  "cm_moved2":    "Second centre at the time of the wind",
+  "cm_speed":     "Wind speed (ASCAT)",
+  "cm_speed_title": lambda sat, when: f"Wind speed, ASCAT{f' on {sat}' if sat else ''}\n{when}",
+  "cm_speed_unit": "Wind speed at 10 m, m/s",
+  "cm_top":       lambda v, lat, lon, km: (f"Highest wind on the map: {v:.1f} m/s at {abs(lat):.1f}° {'N' if lat >= 0 else 'S'}, "
+                                           f"{abs(lon):.1f}° {'E' if lon >= 0 else 'W'}, {km:.0f} km from the main centre"),
+  "cm_speed_note": ("Measured by the satellite, one value every 12.5 km; the real detail is about 25 km. In the "
+                    "strongest winds, above about 25 m/s, ASCAT usually reads too low. The centres are shown at the "
+                    "time of the wind. Grey: land, ice, outside the swath, or values rejected by the quality check."),
   "cm_note":      ("The time of each layer is written on the picture, with its difference from the time of the pass. "
                    "ERA5 is calculated for the time of the pass from the two nearest hours; JMA is given every "
                    "6 hours. Pressure lines end where the downloaded area ends. High clouds near 57° N are drawn "
@@ -440,11 +475,17 @@ _T = {
   "cm_no_clouds": lambda part, mb: (("A part of the cloud image is missing." if part else
                                      "No Himawari-9 image within 30 minutes of the pass.")
                                     + f" Needed: about {mb} MB."),
+  "cm_no_meteosat": ("Himawari-9 does not see this place, and there is no Meteosat image within 30 minutes of the "
+                     "pass. Needed: about 1.5 MB. EUMETSAT cuts out the area first; this usually takes a few minutes."),
+  "cm_meteosat_key": ("The EUMETSAT key is not saved yet. Tick \"Remember keys and passwords on this computer\" in "
+                      "\"Advanced settings\" on the left, then run these lines once in PowerShell and type the key "
+                      "and the secret there. After that, a button here does the download. When the file is here, "
+                      "click \"Draw the picture\" again."),
   "cm_no_era5":   "No ERA5 pressure for this time in data\\era5.",
   "cm_no_jma":    ("No JMA pressure (JRA-3Q) within 3 hours of the pass. Needed: about 0.5 MB."),
   "cm_no_wind":   ("No ASCAT wind near the centre within 6 hours of the pass. ascat_get.py downloads it (about "
                    "0.5 MB per pass) but needs the time of the ASCAT pass; the program cannot find that time yet."),
-  "cm_unseen":    "No clouds: Himawari-9 does not see this place.",
+  "cm_unseen":    "No clouds: neither Himawari-9 nor Meteosat sees this place.",
   "cm_library":   ("The JMA pressure cannot be read: the Python library eccodes is missing or does not start. "
                    "This command installs it (about 8 MB); then restart the program:"),
   "cm_bad":       lambda name: f"This layer is left out, its file could not be read: {name}.",
@@ -464,13 +505,20 @@ _T = {
   "cm_job_part":  lambda n, m: f" Order {n} of {m}.",
   "cm_job_time":  lambda t, gone: (f"For the pass on {t:%d.%m.%Y %H:%M} UTC. Time passed: {gone}. You can use the "
                                    "other tabs meanwhile. The picture is drawn again by itself when the files are here."),
-  "cm_job_done":  {"clouds": "The Himawari-9 image is in data\\himawari.", "jma": "The JMA data are in data\\jra3q.",
+  "cm_job_done":  {"clouds": "The Himawari-9 image is in data\\himawari.",
+                   "meteosat": "The Meteosat image is in data\\meteosat.", "jma": "The JMA data are in data\\jra3q.",
                    "small": "The ERA5 data are in data\\era5."},
   "cm_job_why":   {"clouds": {
                    "late": "Some parts of this Himawari-9 image are not on the server.",
                    "big": "The image was not downloaded: it is larger than the limit of 25 MB.",
                    "net": "No connection to the server with the Himawari-9 images, or it was lost. Try again later.",
                    "other": "The Himawari-9 download failed. The reason is in the technical details."},
+                   "meteosat": {
+                   "key": "EUMETSAT refused the saved key and secret, or none is saved.",
+                   "late": "EUMETSAT has no Meteosat image within 30 minutes of the pass.",
+                   "big": "The image was not downloaded: it is larger than the limit of 5 MB.",
+                   "net": "No connection to EUMETSAT, or it was lost. Try again later.",
+                   "other": "The Meteosat download failed. The reason is in the technical details."},
                    "jma": {
                    "late": "This JMA file is not on the server; the newest days can be missing.",
                    "net": "No connection to the server with the JMA files, or it was lost. Try again later.",
@@ -505,6 +553,14 @@ _T = {
                    "Всё остальное работает с файлами, "
                    "которые уже есть в папке."),
   "adv":          "⚙️ Дополнительные настройки",
+  "adv_remember": "Запоминать ключи и пароли на этом компьютере",
+  "adv_remember_help": ("Для EUMETSAT (снимки Meteosat) и NASA Earthdata (ветер ASCAT). Их нужно ввести один раз, "
+                        "в окне команды загрузки. После этого они хранятся в зашифрованном виде в диспетчере "
+                        "учётных данных Windows; в папку проекта ничего секретного не записывается. Прочитать "
+                        "их может любая программа, запущенная под вашей учётной записью Windows."),
+  "adv_forget":   "Удалить сохранённые ключи и пароли",
+  "adv_remember_msg": {"gone": "Сохранённые ключи и пароли удалены.",
+                       "fail": "Не получилось. Больше ничего не изменено."},
   "adv_gmi":      "Каталог для поиска пролётов GMI",
   "adv_gmi_help": ("Обычно используется каталог JAXA. В каталоге NASA те же пролёты: выберите его, "
                    "если JAXA не отвечает. Доля покрытия района может немного отличаться, потому что "
@@ -532,8 +588,7 @@ _T = {
   "ps_cover":     "Минимальное покрытие района каждым пролётом (AMSR2 и AMSR3), %",
   "ps_search":    "🔍 Найти пары",
   "ps_running":   "Идёт поиск в каталоге JAXA (отдельный запрос на каждый месяц и прибор)…",
-  "ps_saved":     lambda name, n: (f"Найдено пар: {n}. Результат сохранён в файл `{name}` "
-                                   "(существующие файлы не перезаписываются)."),
+  "ps_saved":     lambda name, n: (f"Найдено пар: {n}. Результат сохранён в файл `{name}`."),
   "ps_area":      lambda t: f"Район: {t}",
   "gap":          "Разница во времени между AMSR2 и AMSR3 (без учёта знака), мин",
   "pass":         "Пролёт",
@@ -566,8 +621,7 @@ _T = {
   "gs_no_pairs":  "Не сравнивать",
   "gs_gap":       "Наибольшая разница во времени с AMSR2 и с AMSR3, мин",
   "gs_running":   lambda src: f"Идёт поиск в каталоге {src}…",
-  "gs_saved":     lambda name, n: (f"Найдено пролётов GMI: {n}. Результат сохранён в файл `{name}` "
-                                   "(существующие файлы не перезаписываются)."),
+  "gs_saved":     lambda name, n: (f"Найдено пролётов GMI: {n}. Результат сохранён в файл `{name}`."),
   "gs_only":      "Только пролёты, близкие по времени и к AMSR2, и к AMSR3",
   # map
   "map_help":     ("Радиояркостная температура на поляризациях V и H по файлу L1B прибора AMSR3, AMSR2 "
@@ -597,7 +651,7 @@ _T = {
   "map_group":    lambda i, n: f"Карта {i} из {n} этой загрузки",
   "drawing":      "Читаю файл и строю карту…",
   "save":         "💾 Сохранить PNG в папку проекта",
-  "saved":        lambda name: f"Карта сохранена в файл `{name}` (существующие файлы не перезаписываются).",
+  "saved":        lambda name: f"Карта сохранена в файл `{name}`.",
   "map_of":       lambda name: f"Карта построена по файлу `{name}`",
   "map_fail":     lambda name: f"Не удалось построить карту: файл `{name}` повреждён или имеет другой формат.",
   "scale":        "Цветовая шкала",
@@ -650,7 +704,7 @@ _T = {
   "get_key_help": ("Ключ читает только программа ssh; сам он нигде не сохраняется. После успешного входа "
                    "имя пользователя и путь к ключу запоминаются на этом компьютере "
                    "(data/download_login.json)."),
-  "get_out":      lambda p: f"Файлы сохраняются в папку `{p}` (существующие файлы не перезаписываются).",
+  "get_out":      lambda p: f"Файлы сохраняются в папку `{p}`.",
   "get_bad_area": ("Проверьте границы района: западная должна быть меньше восточной, южная — меньше "
                    "северной, радиус — от 1 до 2000 км."),
   "get_bad_dates": "Последний день не может быть раньше первого.",
@@ -777,7 +831,7 @@ _T = {
       "Если нужных данных в папке нет, их можно загрузить одной кнопкой вместе с данными JMA: пока ERA5 "
       "ждёт в очереди, появится предварительная траектория по JMA. "
       "Когда вы примете траекторию, кнопка «Найти пролёты» покажет пролёты AMSR2, AMSR3 и GMI над "
-      "движущимся центром. Снимите отметки с тех, которые вам не нужны. "
+      "движущимся центром. Отметьте те, которые вам нужны. "
       "Кнопка «Построить карту циклона» показывает облачность, изобары, "
       "ветер и центры на время выбранного пролёта; каждый слой можно скрыть. Под ней — четыре "
       "небольшие карты по данным ERA5: водяной пар, вода в облаках, осадки за час и за сутки. Последняя "
@@ -880,6 +934,29 @@ _T = {
                    "его положение известно с точностью примерно до 25 км. В столбце «Соседний центр» "
                    "указаны расстояние до другого хорошо выраженного центра в радиусе 700 км и давление "
                    "в нём."),
+  "cg_head":      "Давление в центре циклона",
+  "cg_era5":      "ERA5, через каждый час",
+  "cg_jma":       "JMA (JRA-3Q), через каждые 6 часов",
+  "cg_lowest":    lambda hpa, t: "Наименьшее давление: " + f"{hpa:.1f}".replace(".", ",") + f" гПа, {t} UTC",
+  "cg_window":    lambda hpa: "Наибольшее падение за 24 часа: " + f"{hpa:.1f}".replace(".", ",") + " гПа",
+  "cg_limit":     lambda hpa, lat: (f"Порог для взрывного циклона на широте {lat:.1f}°: {hpa:.1f}".replace(".", ",")
+                                    + " гПа за 24 часа"),
+  "cg_time":      lambda year: f"Время, UTC ({year} г.)",
+  "cg_axis":      "Давление в центре на уровне моря, гПа",
+  "cg_result":    lambda fall, a, b, limit, lat, ratio: (
+      "Наибольшее падение давления за 24 часа: **" + f"{fall:.1f}".replace(".", ",") + f" гПа**, с {a} до {b} UTC. "
+      + f"Порог для взрывного циклона на средней широте за это время ({lat:.1f}°): {limit:.1f}".replace(".", ",")
+      + " гПа. Отношение падения к порогу: **" + f"{ratio:.2f}".replace(".", ",") + "**. "
+      + ("Циклон **взрывной**." if ratio >= 1 else "На этой траектории циклон **не взрывной**.")),
+  "cg_short":     "Траектория короче 24 часов, поэтому падение давления за 24 часа определить нельзя.",
+  "cg_no_fall":   "На этой траектории давление ни за какие 24 часа не понизилось.",
+  "cg_note":      ("Порог: 24 гПа × sin(широта) / sin(60°) за 24 часа (Sanders, Gyakum, 1980). Учитываются только "
+                   "часы, входящие в траекторию: если она начинается поздно, настоящее падение может быть больше. "
+                   "ERA5 и JRA-3Q — модельные данные, а не измерения. Сетка JMA грубая (1,25°), поэтому наименьшее "
+                   "давление на ней может быть немного завышено."),
+  "cg_no_jma":    "Точек JMA нет: в папке data\\jra3q нет данных JMA о давлении в этом циклоне за эти часы.",
+  "cg_library":   "Точек JMA нет: библиотека Python eccodes не установлена или не запускается.",
+  "cg_saved":     lambda name: f"График сохранён в файл `{name}`.",
   "cy_accept":    "✔ Принять траекторию",
   "cy_accept_help": ("Проверьте траекторию. Если она верна, примите её: после этого можно будет искать "
                      "пролёты спутников. Если нет, измените место или время и постройте траекторию заново. "
@@ -924,6 +1001,7 @@ _T = {
       "pass": "Пролёт", "hpa": "Давление, гПа", "lat": "Широта, °", "lon": "Долгота, °",
       "cover": f"Покрытие в радиусе {km} км, %", "note": "Примечание"},
   "cy_ticked":    lambda n, m: f"Отмечено пролётов: {n} из {m}.",
+  "cy_tick_one":  "Отметьте пролёт, чтобы построить карту циклона или загрузить данные.",
   "cy_pick":      "Выбранный пролёт (для карты циклона и загрузки)",
   "cy_dl":        lambda inst: f"⬇️ Загрузить данные {inst} этого пролёта",
   "cy_dl_help":   ("Это радиояркостные температуры; для карты циклона они не нужны. "
@@ -943,13 +1021,25 @@ _T = {
   "cm_title":     lambda t: f"Циклон, {t} UTC",
   "cm_when":      lambda t, m: f"{t:%d.%m %H:%M} UTC" + (
                       f" (на {_h_min(abs(m), 'ч', 'мин')} {'позже' if m > 0 else 'раньше'})" if m else ""),
-  "cm_clouds":    "Температура облаков, К (Himawari-9)",
+  "cm_clouds":    lambda sat: f"Температура облаков, К ({sat})",
   "cm_era5":      "Давление ERA5, изобары через 4 гПа",
   "cm_jma":       "Давление JMA (JRA-3Q), изобары через 4 гПа",
   "cm_wind":      "Ветер ASCAT (длинное перо — 5 м/с, треугольник — 25 м/с)",
   "cm_main":      "Главный центр",
   "cm_second":    "Второй центр",
   "cm_moved":     "Главный центр во время измерения ветра",
+  "cm_moved2":    "Второй центр во время измерения ветра",
+  "cm_speed":     "Скорость ветра (ASCAT)",
+  "cm_speed_title": lambda sat, when: f"Скорость ветра, ASCAT{f' ({sat})' if sat else ''}\n{when}",
+  "cm_speed_unit": "Скорость ветра на высоте 10 м, м/с",
+  "cm_top":       lambda v, lat, lon, km: (
+      "Самый сильный ветер на карте: {} м/с, {}° {}. ш., {}° {}. д., {:.0f} км от главного центра".format(
+          f"{v:.1f}".replace(".", ","), f"{abs(lat):.1f}".replace(".", ","), "с" if lat >= 0 else "ю",
+          f"{abs(lon):.1f}".replace(".", ","), "в" if lon >= 0 else "з", km)),
+  "cm_speed_note": ("Это измерения со спутника: одно значение на каждые 12,5 км, реальная детальность — около 25 км. "
+                    "Самый сильный ветер, больше примерно 25 м/с, ASCAT обычно занижает. Центры показаны на время "
+                    "измерения ветра. Серый цвет — суша, лёд, места вне полосы обзора и значения, не прошедшие "
+                    "проверку качества."),
   "cm_note":      ("Для каждого слоя на карте указано его время и насколько оно отличается от времени пролёта. "
                    "Давление ERA5 рассчитано на время пролёта по двум ближайшим часам, данные JMA выходят раз в "
                    "6 часов. Изобары обрываются на границе загруженного района. Высокие облака у 57° с. ш. "
@@ -958,13 +1048,21 @@ _T = {
                                      "Нет снимка Himawari-9, сделанного не более чем за 30 минут до пролёта "
                                      "или после него.")
                                     + f" Нужно загрузить около {mb} МБ."),
+  "cm_no_meteosat": ("Этот район не виден со спутника Himawari-9, а снимка Meteosat, сделанного не более чем за "
+                     "30 минут до пролёта или после него, в папке нет. Нужно загрузить около 1,5 МБ. Сначала "
+                     "EUMETSAT вырежет нужный район; обычно это занимает несколько минут."),
+  "cm_meteosat_key": ("Ключ EUMETSAT ещё не сохранён. Слева, в разделе «Дополнительные настройки», поставьте "
+                      "галочку «Запоминать ключи и пароли на этом компьютере», затем один раз выполните эти строки "
+                      "в PowerShell и введите там ключ и секретный код (consumer key и consumer secret). После этого "
+                      "снимки можно будет загружать кнопкой прямо отсюда. Когда файл будет получен, снова нажмите "
+                      "«Построить карту циклона»."),
   "cm_no_era5":   "В папке data\\era5 нет давления ERA5 на это время.",
   "cm_no_jma":    ("Нет данных JMA о давлении (JRA-3Q), близких к пролёту: разница должна быть не больше 3 часов. "
                    "Нужно загрузить около 0,5 МБ."),
   "cm_no_wind":   ("Нет данных ASCAT о ветре вблизи центра, полученных не более чем за 6 часов до пролёта или после "
                    "него. Их загружает ascat_get.py (около 0,5 МБ на пролёт), но для этого нужно знать время "
                    "пролёта ASCAT, а находить его программа пока не умеет."),
-  "cm_unseen":    "Облачность не показана: этот район не виден со спутника Himawari-9.",
+  "cm_unseen":    "Облачность не показана: этот район не виден ни с Himawari-9, ни с Meteosat.",
   "cm_library":   ("Не удалось прочитать данные JMA о давлении: библиотека Python eccodes не установлена или не "
                    "запускается. Установите её командой, показанной ниже (около 8 МБ), и перезапустите программу."),
   "cm_bad":       lambda name: f"Не удалось прочитать файл, слой не показан: {name}.",
@@ -990,6 +1088,7 @@ _T = {
                                    "можно работать в других вкладках. Когда файлы будут получены, карта "
                                    "обновится сама."),
   "cm_job_done":  {"clouds": "Снимок Himawari-9 находится в папке data\\himawari.",
+                   "meteosat": "Снимок Meteosat находится в папке data\\meteosat.",
                    "jma": "Данные JMA находятся в папке data\\jra3q.",
                    "small": "Данные ERA5 находятся в папке data\\era5."},
   "cm_job_why":   {"clouds": {
@@ -998,6 +1097,12 @@ _T = {
                    "net": ("Нет связи с сервером, где хранятся снимки Himawari-9, или она прервалась. "
                            "Попробуйте позже."),
                    "other": "Не удалось загрузить снимок Himawari-9. Причина указана в технических сведениях."},
+                   "meteosat": {
+                   "key": "EUMETSAT не принял сохранённые ключ и секретный код, или они не сохранены.",
+                   "late": "У EUMETSAT нет снимка Meteosat, сделанного не более чем за 30 минут до пролёта или после него.",
+                   "big": "Снимок не загружен: он больше допустимых 5 МБ.",
+                   "net": "Нет связи с EUMETSAT, или она прервалась. Попробуйте позже.",
+                   "other": "Не удалось загрузить снимок Meteosat. Причина указана в технических сведениях."},
                    "jma": {
                    "late": "Этого файла JMA нет на сервере: последние дни могли ещё не появиться.",
                    "net": "Нет связи с сервером, где хранятся файлы JMA, или она прервалась. Попробуйте позже.",
@@ -1041,7 +1146,7 @@ def _ru_plural(n, one, few, many):
     return many
 
 
-_JOB = {"clouds": "Himawari-9", "jma": "JMA", "small": "ERA5 maps"}      # download buttons of the Cyclone tab
+_JOB = {"clouds": "Himawari-9", "meteosat": "Meteosat", "jma": "JMA", "small": "ERA5 maps"}      # download buttons of the Cyclone tab
 _JOB_RU = {**_JOB, "small": "карты ERA5"}
 for _texts in _T.values():       # the small maps come from ERA5 too: the same reasons
     _texts["cm_job_why"]["small"] = _texts["cy_load_why"]["era5"]

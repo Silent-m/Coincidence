@@ -6,14 +6,15 @@ Run from the project folder:
 
 Only the pair search and the search for passes over a cyclone (JAXA catalogue), the GMI
 search (JAXA or NASA catalogue), the Download tab (catalogue and SFTP) and the download buttons
-in the Cyclone tab (they start era5_get.py, jra3q_get.py and himawari_get.py, files in data/era5,
-data/jra3q and data/himawari) use the internet;
+in the Cyclone tab (they start era5_get.py, jra3q_get.py, himawari_get.py and meteosat_get.py, files in
+data/era5, data/jra3q, data/himawari and data/meteosat) use the internet;
 the rest only reads files already in the folder. Files written: a new CSV after each pair or GMI search,
 a new file in data/cyclone_passes after each search for passes over a cyclone, a map or cyclone PNG on
 request, and the downloaded areas in data/amsr3_subsets, data/amsr2_subsets or data/gmi_subsets. Data and results are looked for in their subfolders (see paths.py) and at
 the top of the project folder. A file that exists is never overwritten (_2, _3 ... are added).
-The one exception is data/download_login.json: the last G-Portal user name and key path that
-worked (never the key itself).
+There are two exceptions: data/download_login.json, the last G-Portal user name and key path that
+worked (never the key itself), and data/interface.json, the language chosen last and the box for
+remembered logins. The logins themselves are kept by Windows (see logins.py).
 """
 
 import contextlib
@@ -41,6 +42,7 @@ import cyclone_map
 import era5_get
 import gmi_map
 import jra3q_get
+import logins
 import pass_preview
 import paths
 import subset_map
@@ -57,6 +59,7 @@ st.set_page_config(
 
 HERE = os.path.dirname(os.path.abspath(__file__))  # data and results are looked for here
 LOGIN = os.path.join(HERE, "data", "download_login.json")  # user name + key path, never the key
+LANGS = {"en": "English", "ru": "Русский"}
 PYTHON = "py" if os.name == "nt" else "python3"  # how the commands shown in the Cyclone tab start
 FIRST_DATA = dt.date(2012, 7, 1)  # earliest day in the date fields: AMSR2 data start in July 2012
 # After Exit. A browser lets a page close its own tab only if nothing else was opened in that tab
@@ -107,6 +110,23 @@ def save_login(user, key_path):
                 json.dump({"user": user, "key_path": key_path}, f, ensure_ascii=False, indent=1)
         except OSError:
             pass
+
+
+def load_lang():
+    """The language chosen last; Russian if there is none or the file is damaged."""
+    return "en" if logins.settings().get("lang") == "en" else "ru"
+
+
+def save_setting(name, value):
+    """Remember a choice of the interface for next time. Returns False if the file cannot be written."""
+    try:
+        os.makedirs(os.path.dirname(logins.SETTINGS), exist_ok=True)
+        text = json.dumps({**logins.settings(), name: value})
+        with open(logins.SETTINGS, "w", encoding="utf-8") as f:
+            f.write(text)
+        return True
+    except OSError:
+        return False
 
 
 def show_table(df, keep):
@@ -284,10 +304,10 @@ def _tick_all(tab, on):
     st.session_state.update({f"_{tab}_n": n, f"_{tab}_ticks": (n, on)})
 
 
-def _first_ticks(tab, count):
-    """The ticks of a new list: all, unless "Deselect all" has made this list."""
-    n, on = st.session_state.get(f"_{tab}_ticks", (None, True))
-    return [on or n != st.session_state[f"_{tab}_n"]] * count
+def _first_ticks(tab, count, on=False):
+    """The ticks of a new list: none (on=True: all), unless one of the two buttons has made this list."""
+    n, made = st.session_state.get(f"_{tab}_ticks", (None, on))
+    return [made if n == st.session_state[f"_{tab}_n"] else on] * count
 
 
 def _tick_buttons(place, tab, ticks):
@@ -364,11 +384,27 @@ def _keep_choices():
             st.session_state[k] = st.session_state[k]
 
 
+def _on_remember():
+    if not save_setting("remember_logins", st.session_state["adv_remember"]):
+        st.session_state["_remember_msg"] = "fail"
+
+
+def _forget_logins():
+    st.session_state["_remember_msg"] = "gone" if logins.delete_all() else "fail"
+
+
+def _on_lang():
+    _keep_choices()
+    save_setting("lang", "ru" if st.session_state["_lang_sel"] == LANGS["ru"] else "en")
+
+
 # ─── Sidebar ──────────────────────────────────────────────────────────────────
 with st.sidebar:
-    _lang = st.selectbox("🌐 Language / Язык", ["English", "Русский"], index=1,
-                         label_visibility="collapsed", key="_lang_sel", on_change=_keep_choices)
-    _L = "ru" if _lang == "Русский" else "en"
+    if "_lang_sel" not in st.session_state:      # the page has just been opened
+        st.session_state["_lang_sel"] = LANGS[load_lang()]
+    _lang = st.selectbox("🌐 Language / Язык", list(LANGS.values()),
+                         label_visibility="collapsed", key="_lang_sel", on_change=_on_lang)
+    _L = "ru" if _lang == LANGS["ru"] else "en"
     L = _T[_L]   # shorthand accessor
     # Calendar of st.date_input: Streamlit takes the month names and the first day of
     # the week from the browser language and has no parameter for it, so that language
@@ -399,18 +435,26 @@ with st.sidebar:
                            format_func=lambda i: ["JAXA (G-Portal)", "NASA (Earthdata)"][i])
         shores = files("*shoreline*.csv", "shoreline")  # for the Map tab
         shore = st.selectbox(L["shore"], shores, key="map_shore", help=L["shore_help"]) if shores else ""
+        st.session_state["adv_remember"] = logins.remembered()
+        st.checkbox(L["adv_remember"], key="adv_remember", help=L["adv_remember_help"],
+                    on_change=_on_remember, disabled=not logins.AVAILABLE)
+        st.button(L["adv_forget"], key="adv_forget", on_click=_forget_logins, disabled=not logins.AVAILABLE)
+        if msg := st.session_state.pop("_remember_msg", ""):
+            (st.success if msg == "gone" else st.error)(L["adv_remember_msg"][msg])
     st.markdown("---")
     if st.button(L["btn_help"], width="stretch", key="k_help"):
         st.session_state["_show_help"] = True
     st.markdown("---")
     if st.button(L["btn_exit"], help=L["exit_help"], width="stretch", key="k_exit"):
         st.warning(L["shutting"])
-        st.iframe(CLOSE_TAB, height=1)  # runs the script; 0 is refused, 1 pixel is not seen
-        time.sleep(1)  # let the message and the script reach the browser
         for run in st.session_state.get("_cy_load", {}).get("runs", {}).values():
             run["proc"].kill()  # no download goes on unseen
         for job in st.session_state.get("_cm_jobs", {}).values():
             _job_stop(job)
+        # Last: when the tab is closed, Streamlit ends this script at its next use of st, session_state
+        # too. With anything of st after this line, os._exit is not reached and the program goes on.
+        st.iframe(CLOSE_TAB, height=1)  # runs the script; 0 is refused, 1 pixel is not seen
+        time.sleep(1)  # let the message and the script reach the browser
         os._exit(0)    # stops the program (same as Lerma)
 
 
@@ -926,7 +970,8 @@ with tab_get:
         st.info(L["get_research"])
     elif found:
         _, passes, maps = found
-        if not short and passes and passes is st.session_state.get("_get_from_cyclone"):
+        sent = bool(passes) and passes is st.session_state.get("_get_from_cyclone")   # the one pass chosen there
+        if sent and not short:
             st.info(L["get_from_cy"](inst_key, passes[0]["t"].strftime("%d.%m.%Y %H:%M")))
         if not passes:
             st.info(L["get_none"])
@@ -940,7 +985,7 @@ with tab_get:
                 cols = L["get_cols"]
                 buttons = st.container()             # filled below, when the ticks are known
                 table = st.data_editor(pd.DataFrame({
-                    "tick": _first_ticks("get", len(passes)),
+                    "tick": _first_ticks("get", len(passes), sent),
                     "map": maps or [None] * len(passes),
                     "time": [p["t"].strftime("%Y-%m-%d %H:%M") for p in passes],
                     "pass": [up if p["dir"] == "A" else down for p in passes],
@@ -951,7 +996,7 @@ with tab_get:
                         **{k: st.column_config.TextColumn(cols[k]) for k in ("time", "pass", "file")}},
                     disabled=["map", "time", "pass", "file"], hide_index=True, width="stretch",
                     row_height=100 if maps else None,
-                    key=f"get_ticks_{st.session_state['_get_n']}")   # new search: all ticked again
+                    key=f"get_ticks_{st.session_state['_get_n']}")   # new search: a new list
                 _tick_buttons(buttons, "get", table["tick"])
                 chosen = [p for p, t in zip(passes, table["tick"]) if t]
                 st.caption(L["get_ticked"](len(chosen), len(passes)))
@@ -1276,6 +1321,43 @@ def _show_path(cy, dots, note):
     st.caption(note)
 
 
+def _pressure_graph(cy):
+    """Graph of the pressure in the centre against time, with the largest fall in 24 hours and its own button to save it."""
+    path, rows = cy["path"], cy["path"]["rows"]
+    st.markdown(f"#### {L['cg_head']}")
+    names = tuple(os.path.join(HERE, n) for n in files("anl_surf125.*", "jra3q"))
+    if cy.get("jma_names") != names:             # read again only when JMA files have come or gone
+        cy["jma_names"], cy["jma_library"] = names, True
+        try:
+            cy["jma"] = cyclone.jma_points(rows, names)
+        except ImportError:
+            cy["jma"], cy["jma_library"] = [], False
+        cy.pop("graph_lang", None)
+    if cy.get("graph_lang") != _L:               # drawn again only in another language
+        cy["graph_fig"] = cyclone.draw_pressure(path, cy["jma"], L)
+        cy["graph_png"], cy["graph_lang"] = amsr3_map.png_bytes(cy["graph_fig"], dpi=130), _L
+    st.columns([4, 1])[0].image(cy["graph_png"], width="stretch")
+    fall = cyclone.largest_fall(rows)
+    if fall is None:
+        st.info(L["cg_short"])
+    elif fall["hpa"] <= 0:
+        st.info(L["cg_no_fall"])
+    else:
+        a, b = (cyclone.utc(fall[k]["t"]).strftime("%d.%m.%Y %H:%M") for k in ("a", "b"))
+        st.markdown(L["cg_result"](fall["hpa"], a, b, fall["limit"], fall["lat"], fall["ratio"]))
+    st.caption(L["cg_note"])
+    if not cy["jma"]:
+        st.caption(L["cg_no_jma"] if cy["jma_library"] else L["cg_library"])
+    if st.button(L["save"], key="cg_save"):
+        first, last = cyclone.utc(rows[0]["t"]), cyclone.utc(rows[-1]["t"])
+        try:
+            used = amsr3_map.save_png(cy["graph_fig"], paths.new(
+                f"cyclone_{first:%Y%m%d%H}_{last:%Y%m%d%H}_pressure.png", "maps"))
+            st.success(L["cg_saved"](os.path.relpath(used, HERE)))
+        except OSError as e:
+            _show_stop("write", f"{type(e).__name__}: {e}")
+
+
 def _follow(lat, lon, when):
     """Follow the centre from this place and time; the result stays for the next redraws."""
     st.session_state.pop("_cyclone", None)
@@ -1302,6 +1384,14 @@ def _layer_missing(name, kind, detail, t):
         st.info(L[f"cm_{kind}"])
         if kind == "library":
             st.code(f"{PYTHON} -m pip install eccodes", language=None)
+    elif kind == "meteosat":                     # clouds where Himawari-9 does not see
+        command = ["--time", f"{cyclone.utc(round(t / 60) * 60):%Y-%m-%d %H:%M}", "--box", *map(str, detail)]
+        st.info(L["cm_no_meteosat"])
+        if logins.use("eumetsat"):
+            _job_button("meteosat", 1.5, t, [("meteosat_get.py", [*command, "--yes"])])
+        else:                                    # the key and the secret can only be typed in a window of their own
+            st.markdown(L["cm_meteosat_key"])
+            st.code(f'cd {HERE}\n{PYTHON} meteosat_get.py --time "{command[1]}" {" ".join(command[2:])}', language=None)
     elif name == "clouds":                       # no image, or some strips are missing
         start, strips = detail
         st.info(L["cm_no_clouds"](kind == "part", 2 * len(strips)))
@@ -1370,18 +1460,37 @@ def _small_maps(pic, p):
     _small_missing(small)
 
 
+def _wind_map(pic, p):
+    """The map of ASCAT wind speed under the main picture, if there is wind, with its own button to save it."""
+    if "wind" not in pic["data"]["layers"]:
+        return
+    st.markdown(f"#### {L['cm_speed']}")
+    if pic.get("wind_lang") != _L:               # drawn again only in another language
+        pic["wind_fig"] = cyclone_map.draw_wind(pic["data"], L)
+        pic["wind_png"], pic["wind_lang"] = amsr3_map.png_bytes(pic["wind_fig"], dpi=130), _L
+    st.columns([4, 1])[0].image(pic["wind_png"], width="stretch")
+    st.caption(L["cm_speed_note"])
+    if st.button(L["save"], key="cm_save_wind"):
+        try:
+            used = amsr3_map.save_png(pic["wind_fig"], paths.new(f"cyclone_{p['t']:%Y%m%d_%H%M}_wind.png", "maps"))
+            st.success(L["saved"](os.path.relpath(used, HERE)))
+        except OSError as e:
+            _show_stop("write", f"{type(e).__name__}: {e}")
+
+
 def _read_picture(cy, t):
     """Read the files for the picture and the small maps at the time t."""
     with st.spinner(L["cm_drawing"]):
         names = {k: [os.path.join(HERE, n) for n in files(pattern, folder)] for k, pattern, folder in (
             ("clouds", "HS_H09_*_B13_*.DAT.bz2", "himawari"), ("era5", "era5_*.nc", "era5"),
             ("jma", "anl_surf*.*", "jra3q"), ("wind", "ascat_*.nc", "ascat"))}
+        names["clouds"] += [os.path.join(HERE, n) for n in files("MSG*_IR_108_*.nat", "meteosat")]
         cy["pic"] = {"data": cyclone_map.read(cy["path"], t, names),
                      "small": cyclone_map.read_small(cy["path"], t, names["era5"])}
 
 
 def _cyclone_picture(cy, p):
-    """The main picture for the pass p: a button, a tick box for each layer, the map; then the small maps."""
+    """The main picture for the pass p: a button, a tick box for each layer, the map; then wind speed and the small maps."""
     st.markdown("---")
     st.markdown(f"#### {L['cm_head']}")
     st.caption(L["cm_help"])
@@ -1415,13 +1524,14 @@ def _cyclone_picture(cy, p):
             st.success(L["saved"](os.path.relpath(used, HERE)))
         except OSError as e:
             _show_stop("write", f"{type(e).__name__}: {e}")
-    for source in ("clouds", "jma"):
+    for source in ("clouds", "meteosat", "jma"):
         if source in jobs:
             _job_progress(source)
         _job_result(source, t)
     for name, kind, detail in pic["data"]["missing"]:
-        if name not in jobs:                     # otherwise on its way
+        if name not in jobs and kind not in jobs:     # otherwise on its way
             _layer_missing(name, kind, detail, t)
+    _wind_map(pic, p)
     _small_maps(pic, p)
 
 
@@ -1626,6 +1736,7 @@ with tab_cyclone:
         st.markdown(L["ca_opened"](_saved_label(cy["opened"])) if "opened" in cy
                     else L["cy_found"](len(rows), path["km"]))
         _show_path(cy, "cy_hourly", L["cy_note"])
+        _pressure_graph(cy)
 
         # passes over the moving centre: only after the path is accepted
         st.markdown("---")
@@ -1685,11 +1796,13 @@ with tab_cyclone:
                         **{k: st.column_config.TextColumn(cols[k]) for k in data if k not in ("tick", "map")}},
                         disabled=[k for k in data if k != "tick"], hide_index=True, width="stretch",
                         row_height=100 if maps else None,
-                        key=f"cy_ticks_{st.session_state['_cy_n']}")   # new search: all ticked again
+                        key=f"cy_ticks_{st.session_state['_cy_n']}")   # new search: a new list
                     _tick_buttons(buttons, "cy", table["tick"])
                     st.caption(L["cy_ticked"](int(table["tick"].sum()), len(passes)))
                     ticked = [i for i, t in enumerate(table["tick"]) if t]
-                    if ticked:
+                    if not ticked:
+                        st.info(L["cy_tick_one"])
+                    else:
                         pick = st.selectbox(
                             L["cy_pick"], ticked, key="cy_pick",
                             format_func=lambda i: f"{data['time'][i]} UTC, {data['inst'][i]}, {data['pass'][i]}")

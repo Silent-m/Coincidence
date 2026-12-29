@@ -1,0 +1,285 @@
+"""Download Meteosat infrared images (0 degree service), only one channel over an area.
+
+Source: EUMETSAT Data Store, "High Rate SEVIRI Level 1.5 Image Data - MSG - 0 degree". A whole
+image is about 140 MB, so EUMETSAT's Data Tailor first cuts out the channel IR 10.8 um and the
+area; only this part (about 1-2 MB) is downloaded. One image every 15 minutes, about 3 km below
+the satellite. Its use: clouds over the Atlantic, Europe and Africa, which Himawari-9 does not see.
+
+The image made nearest to the given time over the area is taken. The real size is shown before
+the download, and the program asks; --yes answers for you. Nothing is downloaded twice.
+
+Needs a free EUMETSAT account. The key and the secret (https://api.eumetsat.int/api-key/) are
+asked at run time. They are kept only if "Remember keys and passwords on this computer" is ticked
+in the interface (see logins.py).
+
+Example (from the project folder; times are UTC):
+  python meteosat_get.py --time "2026-10-14 04:24" --box -58 8 48 70
+
+--box W E S N in degrees; west is minus.
+Output: data/meteosat/<satellite>_<start of the image>_IR_108_W.._E.._S.._N...nat. A file that
+is already there is never replaced.
+Credit to show with the data: copyright (year) EUMETSAT.
+"""
+import argparse
+import datetime as dt
+import getpass
+import glob
+import json
+import math
+import os
+import sys
+import time
+
+import requests
+
+import cyclone_map
+import logins
+import paths
+
+API = "https://api.eumetsat.int"
+COLLECTION = "EO:EUM:DAT:MSG:HRSEVIRI"
+UTC = dt.timezone.utc
+TIMEOUT = 120
+WAIT = 45 * 60                                   # seconds to wait for the cut
+
+
+class Failed(Exception):
+    """This image could not be downloaded; the text says why."""
+
+
+def utc_time(text):
+    return dt.datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
+
+
+def answer(r, doing):
+    """The answer of the server if it is good."""
+    if r.status_code >= 400:
+        text = " ".join(r.text.split())[:500]
+        raise Failed(f"{doing}: the server answered {r.status_code} {r.reason}. {text}")
+    return r
+
+
+def find_image(when, lon, lat):
+    """(name, start) of the image made nearest to this time at this place, or None. No login."""
+    half = dt.timedelta(minutes=30)
+    r = answer(requests.get(f"{API}/data/search-products/1.0.0/os", timeout=TIMEOUT, params={
+        "format": "json", "pi": COLLECTION, "c": 20, "dtstart": f"{when - half:%Y-%m-%dT%H:%M:%SZ}",
+        "dtend": f"{when + half:%Y-%m-%dT%H:%M:%SZ}"}), "search")
+    found = []
+    for image in r.json()["features"]:
+        start = dt.datetime.fromisoformat(image["properties"]["date"].split("/")[0].replace("Z", "+00:00"))
+        here = cyclone_map.meteosat_time(lon, lat, start.timestamp())
+        found.append((abs(here - when.timestamp()), image["id"], start))
+    if not found or min(found)[0] > cyclone_map.MAX_AGE["clouds"]:
+        return None
+    return min(found)[1:]
+
+
+def saved(name, start, box):
+    """Path of a saved file of this image that covers the box, or None."""
+    for p in glob.glob(os.path.join(glob.escape(paths.folder("meteosat")), "MSG*.nat")):
+        m = cyclone_map.METEOSAT_NAME.search(p)
+        if m and m[1] == name[:4] and m[2] == f"{start:%Y%m%dT%H%M%S}":
+            w, e, s, n = map(int, m.groups()[2:])
+            if w <= box[0] and e >= box[1] and s <= box[2] and n >= box[3]:
+                return p
+    return None
+
+
+def get_token(key, secret):
+    """A pass for one hour, or None if the key or the secret is refused."""
+    r = requests.post(f"{API}/token", auth=(key, secret), timeout=TIMEOUT,
+                      data={"grant_type": "client_credentials", "validity_period": 3600})
+    if r.status_code in (400, 401, 403):
+        return None
+    return answer(r, "login").json()["access_token"]
+
+
+def login():
+    """The kept key and secret, or those typed now. Returns the headers for the requests."""
+    kept = logins.use("eumetsat")
+    if kept:
+        token = get_token(*kept)
+        if token:
+            return {"Authorization": f"Bearer {token}"}
+        print("The saved EUMETSAT key was refused.")
+    if not sys.stdin or not sys.stdin.isatty():
+        raise Failed("EUMETSAT authentication failed: no saved key that works, and none can be typed here")
+    print("EUMETSAT key and secret: https://api.eumetsat.int/api-key/")
+    key = input("Consumer key: ").strip()
+    secret = getpass.getpass("Consumer secret (not shown while you type): ").strip()
+    token = get_token(key, secret)
+    if not token:
+        raise Failed("EUMETSAT authentication failed: the key or the secret was refused")
+    if logins.remembered():
+        print("Key and secret saved in the Windows Credential Manager." if logins.save("eumetsat", key, secret)
+              else "Windows did not save the key and the secret; they will be asked again.")
+    return {"Authorization": f"Bearer {token}"}
+
+
+def order(headers, name, box):
+    """Ask EUMETSAT to cut out the channel and the area. Returns the number of the order."""
+    west, east, south, north = box
+    chain = {"product": "HRSEVIRI", "format": "msgnative", "filter": {"bands": ["channel_9"]},
+             "roi": {"NSWE": [north, south, west, east]}}
+    r = requests.post(f"{API}/epcs/customisations", headers=headers, timeout=TIMEOUT,
+                      params={"access_token": headers["Authorization"].split()[1]},
+                      files={"product_paths": f"{API}/data/download/1.0.0/collections/"
+                                              f"{requests.utils.quote(COLLECTION, safe='')}/products/{name}",
+                             "chain_config": json.dumps(chain)})
+    if r.status_code == 400:                     # say which formats the server knows: a wrong name is refused here
+        known = requests.get(f"{API}/epcs/formats", headers=headers, timeout=TIMEOUT, params={"product": "HRSEVIRI"})
+        if known.ok:
+            print("  formats EUMETSAT offers: " + ", ".join(str(k.get("id")) for k in known.json().get("data", [])))
+    return answer(r, "order").json()["data"][0]
+
+
+def wait(headers, job):
+    """Wait until the cut is ready. Returns the names of its files on the server."""
+    last, end = None, time.time() + WAIT
+    while time.time() < end:
+        r = requests.get(f"{API}/epcs/customisations/{job}", headers=headers, timeout=TIMEOUT)
+        state = answer(r, "order").json()[job]
+        if state["status"] != last:
+            last = state["status"]
+            print(f"  EUMETSAT: {last}")
+        if last == "DONE":
+            return state["output_products"]
+        if last in ("FAILED", "KILLED"):
+            log = requests.get(f"{API}/epcs/customisations/{job}/log", headers=headers, timeout=TIMEOUT)
+            text = log.json().get("log_content", "") if log.ok else ""
+            raise Failed("EUMETSAT could not cut the image\n" + "\n".join(text.splitlines()[-12:]))
+        time.sleep(5)
+    raise Failed(f"the cut was not ready after {WAIT // 60} minutes; try again later")
+
+
+def forget(headers, job):
+    """Delete the finished order on the server: the space for orders there is limited."""
+    try:
+        requests.patch(f"{API}/epcs/customisations/delete", headers=headers, timeout=TIMEOUT, json={"uuids": [job]})
+    except requests.RequestException:
+        pass
+
+
+def open_file(headers, output):
+    return answer(requests.get(f"{API}/epcs/download", headers=headers, timeout=TIMEOUT, stream=True,
+                               params={"path": output}), "download")
+
+
+def free_name(path):
+    """path, or path with _2, _3 ... if a file of that name exists."""
+    stem, ext = os.path.splitext(path)
+    n, name = 2, path
+    while os.path.exists(name):
+        name, n = f"{stem}_{n}{ext}", n + 1
+    return name
+
+
+def download(headers, output, out, size, max_mb):
+    """Download to a .part file, then give it its real name."""
+    part, got = free_name(out + ".part"), 0
+    with open_file(headers, output) as r, open(part, "xb") as f:
+        for block in r.iter_content(1 << 16):
+            got += len(block)
+            if got > max_mb * 1e6:
+                raise Failed(f"not downloaded: larger than {max_mb:g} MB (--max-mb); the beginning is kept as {part}")
+            f.write(block)
+    if size is not None and got != size:
+        raise Failed(f"the file is not complete; it is kept as {part}")
+    out = free_name(out)
+    os.rename(part, out)
+    print(f"Written: {out} ({got / 1e6:.2f} MB)")
+    try:                                         # the file stays in any case
+        cyclone_map.read_meteosat(out)
+    except cyclone_map.BROKEN as e:
+        raise Failed(f"the file is saved, but cannot be read: {type(e).__name__}: {e}") from e
+
+
+def agreed(yes):
+    if yes:
+        return True
+    try:
+        return input("Download? (yes / no): ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def get_image(headers, name, start, box, max_mb, yes):
+    job = order(headers, name, box)
+    print("  ordered; EUMETSAT cuts out one channel and the area (usually a few minutes)")
+    try:
+        outputs = [o for o in wait(headers, job) if o.lower().endswith(".nat")]
+        if len(outputs) != 1:
+            raise Failed(f"EUMETSAT prepared {len(outputs)} files of the expected kind, not 1; nothing downloaded")
+        with open_file(headers, outputs[0]) as r:              # only the size is read here
+            length = r.headers.get("Content-Length", "")
+            size = int(length) if length.isdigit() and "Content-Encoding" not in r.headers else None
+        if size is None:
+            print(f"To download: 1 files, size not told by the server (stops at {max_mb:g} MB)")
+        else:
+            print(f"To download: 1 files, {size / 1e6:.2f} MB")
+            if size > max_mb * 1e6:
+                raise Failed(f"not downloaded: larger than {max_mb:g} MB (--max-mb)")
+        if not agreed(yes):
+            print("Not downloaded.")
+            return
+        file = "{}_{:%Y%m%dT%H%M%S}Z_IR_108_W{}_E{}_S{}_N{}.nat".format(name[:4], start, *box)
+        download(headers, outputs[0], paths.new(file, "meteosat"), size, max_mb)
+    finally:
+        forget(headers, job)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Download one infrared channel of Meteosat over an area.")
+    ap.add_argument("--time", nargs="+", type=utc_time, required=True, metavar='"YYYY-MM-DD HH:MM"',
+                    help="time over the area, UTC; one or more")
+    ap.add_argument("--box", nargs=4, type=float, required=True, metavar=("W", "E", "S", "N"))
+    ap.add_argument("--max-mb", type=float, default=5, help="stop if an image is larger (default 5)")
+    ap.add_argument("--yes", action="store_true", help="download without asking")
+    ap.add_argument("--dry-run", action="store_true", help="show the images found and stop; no login")
+    a = ap.parse_args()
+    W, E, S, N = a.box
+    if not (-90 <= W < E <= 90 and -90 <= S < N <= 90):
+        ap.error("--box: W E S N, with W < E and S < N; Meteosat sees at most 80 degrees each way")
+    box = [math.floor(W), math.ceil(E), math.floor(S), math.ceil(N)]
+    middle = (W + E) / 2, (S + N) / 2
+    if cyclone_map.meteosat_time(*middle, 0) is None:
+        ap.error("--box: Meteosat does not see the middle of this area")
+
+    failed, missing, todo = 0, 0, {}
+    try:
+        for when in sorted(set(a.time)):
+            image = find_image(when, *middle)
+            if image is None:
+                missing += 1
+                print(f"{when:%Y-%m-%d %H:%M}  no image within 30 minutes")
+                continue
+            name, start = image
+            print(f"{when:%Y-%m-%d %H:%M}  {name}  (started {start:%H:%M} UTC)")
+            there = saved(name, start, box)
+            if there:
+                print(f"  {os.path.basename(there)}  already there, not downloaded again")
+            else:
+                todo[name] = start
+        if todo and not a.dry_run:
+            headers = login()
+            for name, start in todo.items():
+                print(name)
+                try:
+                    get_image(headers, name, start, box, a.max_mb, a.yes)
+                except Failed as e:
+                    failed += 1
+                    print(f"  FAILED: {e}")
+    except (Failed, OSError, KeyError, ValueError) as e:       # requests' errors are OSErrors
+        sys.exit(f"Meteosat download failed: {e}")
+    if failed:
+        sys.exit(f"{failed} image(s) not downloaded.")
+    if missing:
+        sys.exit(f"{missing} file(s) not found.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("Stopped.")

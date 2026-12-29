@@ -19,6 +19,9 @@ place at that hour, so a path of one single hour can have passes too.
 The passes found are kept in data/cyclone_passes, one new file per search. The same path
 gets its passes from there, without internet. No file there is ever replaced or deleted.
 
+Graph: draw_pressure shows the pressure in the centre against time, with the largest fall in 24
+hours and the limit for an explosive cyclone at that latitude (Sanders and Gyakum, 1980).
+
 Saved cyclones: an accepted path is kept in data/cyclone_archive, one new file each time. The
 newest file of a path counts; one with "removed" takes the path off the list. So no file there
 is ever replaced or deleted either.
@@ -34,7 +37,9 @@ import os
 
 import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.dates import AutoDateLocator, DateFormatter
 from matplotlib.figure import Figure
+from matplotlib.ticker import MaxNLocator
 
 import coincidence
 import jra3q_get
@@ -51,6 +56,7 @@ SLOW_KM = 300       # ... unless it is this close to the last place: the cyclone
 SAME_KM = 100       # lows closer than this are one centre (the deepest counts)
 NEAR_KM = 700       # another centre within this distance is reported ...
 NEAR_HPA = 2        # ... if it is this much deeper than the mean 150-250 km around it
+JMA_NEAR = 250      # graph: a JMA centre this close to the ERA5 centre of the same hour is the same low
 EDGE_S = 1800       # passes this long before the first or after the last hour of the path count too
 AROUND_KM = 500     # a pass: which part of this circle around the centre does it cover?
 TURN_S = 600        # GMI near 65 N or S: the ways north and south closer in time than this are one pass
@@ -508,6 +514,72 @@ def saved_path(entry, names):
             return path
     return {"rows": [{**r, "near": None} for r in rows], "start": rows.index(entry["low"]), "km": 0.0,
             "begin": "kept", "end": "kept", "bad": []}
+
+
+def largest_fall(rows):
+    """The largest fall of the pressure in 24 hours on the path: {"a", "b": first and last row, "hpa",
+    "lat": mean latitude of these hours (without sign), "limit": fall of an explosive cyclone there
+    (24 hPa x sin(lat) / sin(60)), "ratio": fall / limit}. None if the path is shorter than 24 hours."""
+    by_time = {r["t"]: r for r in rows}
+    pairs = [(r, by_time[r["t"] + 24 * HOUR]) for r in rows if r["t"] + 24 * HOUR in by_time]
+    if not pairs:
+        return None
+    a, b = max(pairs, key=lambda p: p[0]["hpa"] - p[1]["hpa"])
+    lat = abs(float(np.mean([r["lat"] for r in rows if a["t"] <= r["t"] <= b["t"]])))
+    limit = max(24 * math.sin(math.radians(lat)) / math.sin(math.radians(60)), 0.01)
+    fall = float(a["hpa"] - b["hpa"])
+    return {"a": a, "b": b, "hpa": fall, "lat": lat, "limit": limit, "ratio": fall / limit}
+
+
+def jma_points(rows, names):
+    """JMA pressure of the same low at the hours of the path, every 6 hours: [(t, hPa)]. The centre nearest
+    to the ERA5 centre counts, if it is within JMA_NEAR km. ImportError if eccodes is missing."""
+    data, out = JmaPressure(names), []
+    for r in rows:
+        field = data.field(r["t"], r["lat"], r["lon"])
+        if field is None:
+            continue
+        km, hpa = min(((float(distance(r["lat"], r["lon"], c[0], c[1])), c[2]) for c in centres(*field)),
+                      default=(math.inf, None))
+        if km <= JMA_NEAR:
+            out.append((r["t"], hpa))
+    return out
+
+
+def draw_pressure(path, jma, T):
+    """Graph of the pressure in the centre against time (UTC). jma: from jma_points; T: the texts."""
+    rows, fall = path["rows"], largest_fall(path["rows"])
+    times, hpa = [utc(r["t"]) for r in rows], [r["hpa"] for r in rows]
+    fig = Figure(figsize=(9, 5.2), layout="constrained")
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot()
+    ax.plot(times, hpa, "-o", color="#C2185B", lw=1.8, ms=3, zorder=3, label=T["cg_era5"])
+    if jma:
+        ax.plot([utc(t) for t, _ in jma], [p for _, p in jma], "D", ms=7, mfc="none", mec="#1565C0",
+                mew=1.6, zorder=4, label=T["cg_jma"])
+    low = int(np.argmin(hpa))
+    ax.plot(times[low], hpa[low], "s", ms=11, mfc="none", mec="black", mew=1.6, zorder=5,
+            label=T["cg_lowest"](hpa[low], f"{times[low]:%d.%m %H:%M}"))
+    if fall and fall["hpa"] > 0:
+        a, b = fall["a"], fall["b"]
+        ends = utc(a["t"]), utc(b["t"])
+        ax.axvspan(*ends, color="#FF8F00", alpha=0.13, lw=0, zorder=0, label=T["cg_window"](fall["hpa"]))
+        ax.plot(ends, [a["hpa"], a["hpa"] - fall["limit"]], "--", color="0.35", lw=1.6, zorder=2,
+                label=T["cg_limit"](fall["limit"], fall["lat"]))
+        ax.plot(ends, [a["hpa"], b["hpa"]], "o", ms=8, mfc="#FF8F00", mec="black", zorder=5)
+    ax.margins(x=0.02, y=0.07)
+    places = AutoDateLocator(minticks=4, maxticks=9, tz=dt.timezone.utc)
+    ax.xaxis.set_major_locator(places)
+    ax.xaxis.set_major_formatter(DateFormatter("%d.%m\n%H:%M", tz=dt.timezone.utc))
+    ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+    ax.yaxis.set_major_formatter("{x:.0f}")
+    ax.grid(color="0.88", lw=0.7)
+    ax.set_axisbelow(True)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.set_xlabel(T["cg_time"](f"{times[0]:%Y}"))
+    ax.set_ylabel(T["cg_axis"])
+    fig.legend(loc="outside lower center", ncols=2, fontsize=9, frameon=False)
+    return fig
 
 
 def base_map(ax, mid, middle, half, label=None):

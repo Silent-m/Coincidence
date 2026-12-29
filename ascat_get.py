@@ -10,8 +10,8 @@ Nothing is downloaded twice. The positions of every 10th scan line of an orbit a
 with them the program knows, without a login, which lines an area needs, and downloads only those
 that are not in data/ascat yet.
 
-Needs a free NASA Earthdata account. The user name and password are asked at run time and
-never stored.
+Needs a free NASA Earthdata account. The user name and password are asked at run time. They are
+kept only if "Remember keys and passwords on this computer" is ticked in the interface (see logins.py).
 
 Example (from the project folder; times are UTC, any minute of the pass over the area):
   python ascat_get.py --sat C --time "2026-11-29 22:13" "2026-11-29 23:53" --box 143 190 40 64
@@ -24,6 +24,7 @@ Credit to show with the data: copyright (year) EUMETSAT.
 """
 import argparse
 import datetime as dt
+import getpass
 import glob
 import io
 import os
@@ -36,6 +37,7 @@ import h5py
 import numpy as np
 import requests
 
+import logins
 import paths
 
 OPENDAP = "https://opendap.earthdata.nasa.gov/collections"
@@ -51,6 +53,47 @@ class Failed(Exception):
 
 def utc_time(text):
     return dt.datetime.strptime(text, "%Y-%m-%d %H:%M")
+
+
+def try_login(name, password):
+    """Log in to NASA Earthdata with this name and password. Returns the login, or None if they are refused."""
+    given = {"EARTHDATA_USERNAME": name, "EARTHDATA_PASSWORD": password}
+    before = {k: os.environ.get(k) for k in (*given, "EARTHDATA_TOKEN")}
+    os.environ.pop("EARTHDATA_TOKEN", None)     # it would be used instead of the name and password
+    os.environ.update(given)
+    try:
+        auth = earthaccess.login(strategy="environment", persist=False)
+        return auth if auth.authenticated else None
+    except Exception as e:                      # only a refusal; no network and the like go on
+        if type(e).__name__ == "LoginAttemptFailure":
+            return None
+        raise
+    finally:
+        for k, v in before.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def login():
+    """The kept login, or the one typed now; without the box in the interface, earthaccess asks as before."""
+    if not logins.remembered():
+        return earthaccess.login(persist=False)
+    kept = logins.use("earthdata")
+    if kept:
+        auth = try_login(*kept)
+        if auth:
+            return auth
+        print("The saved NASA Earthdata login was refused.")
+    name = input("NASA Earthdata user name: ").strip()
+    password = getpass.getpass("NASA Earthdata password (not shown while you type): ")
+    auth = try_login(name, password)
+    if not auth:
+        raise Failed("NASA Earthdata refused the user name or the password")
+    print("Login saved in the Windows Credential Manager." if logins.save("earthdata", name, password)
+          else "Windows did not save the login; it will be asked again.")
+    return auth
 
 
 def find_granule(sat, time):
@@ -316,7 +359,7 @@ def main():
                 failed += 1
                 print(f"  NOT DOWNLOADED: {e}")
         if todo and not a.dry_run:
-            session = earthaccess.login(persist=False).get_session()
+            session = login().get_session()
             total = 0
             for name, granule in todo.items():
                 print(name)

@@ -3,7 +3,8 @@
 Main picture: clouds, pressure lines, wind and centres.
 
 Layers, each from files that are already in the folder:
-  clouds  Himawari-9 band 13 (data/himawari, from himawari_get.py), the nearest image
+  clouds  Himawari-9 band 13 (data/himawari, from himawari_get.py), the nearest image; where
+          Himawari-9 does not see the centre: Meteosat 10.8 um (data/meteosat, from meteosat_get.py)
   era5    ERA5 sea level pressure (data/era5), calculated for the time from the hours around it
   jma     JRA-3Q sea level pressure of JMA (data/jra3q, every 6 hours), the nearest time;
           needs the library eccodes
@@ -13,6 +14,8 @@ Layers, each from files that are already in the folder:
 Every layer keeps its own time. A layer that is too old, missing or damaged is left out, with the reason.
 Clouds are not corrected for the slanted view: at 57 N a cloud 9 km high is drawn about 20 km too
 far from the satellite.
+
+Wind speed map: the same ASCAT pass, every 12.5 km cell in colour, with the highest wind.
 
 Four small maps, same area and centres, from ERA5 (data/era5, a model, not a measurement):
   vapour, cloud   total water vapour and cloud liquid water at the full hour nearest to the pass
@@ -31,6 +34,7 @@ import matplotlib
 import numpy as np
 from matplotlib import patheffects
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.collections import PolyCollection
 from matplotlib.colors import BoundaryNorm
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
@@ -54,7 +58,19 @@ BROKEN = (OSError, EOFError, KeyError, ValueError, IndexError, TypeError, struct
 # Himawari full image, 2 km: satellite longitude, scale and offset of columns and lines, km
 GRID = {"sub": 140.7, "cf": 20466275, "lf": 20466275, "co": 2750.5, "lo": 2750.5,
         "dist": 42164.0, "req": 6378.137, "rpol": 6356.7523}
+# Meteosat full image (SEVIRI, 0 degree service), 3 km, 3712 x 3712 pixels, the same way
+METEOSAT = {"sub": 0.0, "cf": 13642337, "lf": 13642337, "co": 1857, "lo": 1857,
+            "dist": 42164.0, "req": 6378.169, "rpol": 6356.5838}
+METEOSAT_LINES = 3712
+METEOSAT_S = 750               # the image is made from south to north, in 12.5 minutes
+METEOSAT_NAME = re.compile(r"(MSG[1-4])_(\d{8}T\d{6})Z_IR_108_W(-?\d+)_E(-?\d+)_S(-?\d+)_N(-?\d+)(?:_\d+)?\.nat$")
+# channel IR 10.8 um: wavenumber (1/cm), alpha, beta of Meteosat-8, 9, 10 and 11, by the satellite number in the file
+METEOSAT_IR = {321: ("Meteosat-8", 930.647, 0.9983, 0.625), 322: ("Meteosat-9", 931.7, 0.9983, 0.64),
+               323: ("Meteosat-10", 929.842, 0.9983, 0.6084), 324: ("Meteosat-11", 931.122, 0.9983, 0.6256)}
 STRIP = 550                    # lines of one strip
+# wind speed map: size of an ASCAT cell (km), limits of the colour steps (m/s), always the same
+CELL_KM = 12.5
+SPEED_STEPS = (0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30)
 LINES_PER_S = STRIP / 60       # the image is made from north to south, about one strip a minute
 # ASCAT quality marks that make a wind unusable, with their usual bits
 BAD = {"knmi_quality_control_fails": 131072, "variational_quality_control_fails": 65536,
@@ -63,7 +79,8 @@ BAD = {"knmi_quality_control_fails": 131072, "variational_quality_control_fails"
 
 class Missing(Exception):
     """This layer cannot be drawn. kind: "none" (no file near this time), "part" (only some
-    strips), "unseen" (outside the image), "library" or "bad" (damaged file, text in detail)."""
+    strips), "meteosat" (no Meteosat image near this time; detail: the area W E S N to download),
+    "unseen" (outside the image), "library" or "bad" (damaged file, text in detail)."""
 
     def __init__(self, kind, detail=None):
         super().__init__(kind)
@@ -130,12 +147,86 @@ def nearest_image(lon, lat, t):
     return min(starts, key=lambda s: abs(s + first - t))
 
 
+def meteosat_time(lon, lat, start):
+    """Time (s) at which the Meteosat image that starts at `start` was made at this place; None: not seen."""
+    line = float(line_column(lon, lat, METEOSAT)[0])
+    return None if math.isnan(line) else start + (1 - (line + 0.5) / METEOSAT_LINES) * METEOSAT_S
+
+
+def read_meteosat(path):
+    """A Meteosat file in EUMETSAT's native format, cut to one channel (IR 10.8 um) and an area:
+    satellite, temperature (K; first row north, first column west), number of the first row and
+    column in the full image (from 0), and the time (s) of each row."""
+    with open(path, "rb") as f:
+        b = f.read()
+    if not b.startswith(b"FormatName                  : NATIVE"):
+        raise ValueError("not a file in the native format")
+
+    def text(at):                                                  # a line of the text part: name, value
+        return b[at + 30:at + 80].split(b"\0")[0].decode("ascii").strip()
+
+    if [i for i, c in enumerate(text(4394)) if c == "X"] != [8]:
+        raise ValueError(f"channels {text(4394)}: only IR 10.8 um was expected")
+    south, north, east, west, nl, nc = (int(text(at)) for at in range(4474, 4875, 80))
+    if nl != north - south + 1 or not 0 <= nc - (west - east + 1) < 4:   # columns are filled up to a multiple of 4
+        raise ValueError("the size of the image does not fit its limits")
+    number, = struct.unpack_from(">H", b, 5153)
+    if number not in METEOSAT_IR:
+        raise ValueError(f"unknown satellite {number}")
+    name, vc, alpha, beta = METEOSAT_IR[number]
+    if abs(struct.unpack_from(">f", b, 392046)[0]) > 0.1 or b[392066] != 2 or b[413297] != 2 or b[392134 + 8] != 2:
+        raise ValueError("the image has another projection or calibration than expected")
+    slope, offset = struct.unpack_from(">dd", b, 392218 + 8 * 16)
+    row = np.dtype([("head", "V56"), ("days", ">u2"), ("ms", ">u4"), ("marks", "V3"), ("data", "u1", (nc * 5 // 4,))])
+    rows = np.frombuffer(b, row, nl, 450400)
+    d = rows["data"].astype(np.uint16).reshape(nl, -1, 5)          # 4 pixels of 10 bits in 5 bytes
+    n = np.stack([d[..., k] << (2 * k + 2) & 1023 | d[..., k + 1] >> (6 - 2 * k) for k in range(4)], -1)
+    n = n.reshape(nl, nc)[::-1, :west - east + 1][:, ::-1]         # the file begins in the south-east
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rad = slope * n + offset
+        rad[(n == 0) | (rad <= 0)] = np.nan
+        k = (1.43877523 * vc / np.log(1.19104273e-5 * vc ** 3 / rad + 1) - beta) / alpha
+    sec = (rows["days"].astype(float) - 4383) * 86400 + rows["ms"] / 1000      # days since 1958 -> since 1970
+    return name, k.astype(np.float32), METEOSAT_LINES - north, METEOSAT_LINES - west, sec[::-1]
+
+
+def meteosat_box(centre):
+    """W E S N of the map in whole degrees, as far as Meteosat sees it, for meteosat_get.py."""
+    west, east, south, north = area(centre)
+    return [max(west, -75), min(east, 75), max(south, -75), min(north, 75)]
+
+
+def meteosat(names, centre, t, lon, lat):
+    """The nearest Meteosat image on the map with these longitudes and latitudes."""
+    if meteosat_time(*centre, 0) is None:
+        raise Missing("unseen")
+    found = []
+    for name in names:
+        m = METEOSAT_NAME.search(name)
+        if m:
+            w, e, s, n = map(int, m.groups()[2:])
+            start = dt.datetime.strptime(m[2], "%Y%m%dT%H%M%S").replace(tzinfo=dt.timezone.utc).timestamp()
+            age = abs(meteosat_time(*centre, start) - t)
+            if w <= centre[0] <= e and s <= centre[1] <= n and age <= MAX_AGE["clouds"]:
+                found.append((age, -(e - w) * (n - s), name))      # the larger area first
+    if not found:
+        raise Missing("meteosat", meteosat_box(centre))
+    sat, data, first, left, sec = read_meteosat(min(found)[2])
+    i, j = line_column(lon, lat, METEOSAT)
+    here = int(np.clip(np.rint(line_column(*centre, METEOSAT)[0]) - first, 0, len(sec) - 1))
+    i, j = i - first, j - left
+    ok = (i > -0.5) & (i < data.shape[0] - 0.5) & (j > -0.5) & (j < data.shape[1] - 0.5)
+    out = np.full(lon.shape, np.nan, np.float32)
+    out[ok] = data[np.rint(i[ok]).astype(int), np.rint(j[ok]).astype(int)]
+    return {"t": float(sec[here]), "k": out, "sat": sat}
+
+
 def clouds(names, centre, t):
-    """The nearest image on the map. Returns the layer and the strips that are missing."""
+    """The nearest image on the map. Returns the layer and the strips that are missing (Himawari-9)."""
     a = np.arange(-HALF_KM, HALF_KM, STEP_KM) + STEP_KM / 2
     lon, lat = unflat(*np.meshgrid(a, a), centre)
     if image_time(*centre, 0) is None:
-        raise Missing("unseen")
+        return meteosat(names, centre, t, lon, lat), None
     line = line_column(lon, lat, GRID)[0]
     need = sorted({int(s) + 1 for s in np.unique(line[np.isfinite(line)] // STRIP)})
     images = {}
@@ -158,7 +249,7 @@ def clouds(names, centre, t):
             ok = (i > -0.5) & (i < data.shape[0] - 0.5) & (j > -0.5) & (j < data.shape[1] - 0.5)
             out[ok] = data[np.rint(i[ok]).astype(int), np.rint(j[ok]).astype(int)]
     lost = [s for s in need if s not in images[start]]
-    return {"t": image_time(*centre, start), "k": out}, (start, lost) if lost else None
+    return {"t": image_time(*centre, start), "k": out, "sat": "Himawari-9"}, (start, lost) if lost else None
 
 
 # ─── pressure ─────────────────────────────────────────────────────────────────
@@ -244,7 +335,7 @@ def _bad_bits(flag):
 
 
 def _orbits(names, broken):
-    """For each orbit: scan line numbers, then lon, lat, speed, direction, time of all its saved lines.
+    """For each orbit: its name, scan line numbers, then lon, lat, speed, direction, time of all its saved lines.
     One orbit can be saved in several parts (..._lines<first>-<last>.nc): they are joined, every line once.
     Files that cannot be read are added to `broken`."""
     import h5py
@@ -261,17 +352,28 @@ def _orbits(names, broken):
             continue
         line = np.arange(len(lat)) + (int(part[1]) if part else 0)
         orbits.setdefault(name[:part.start()] if part else name[:-3], []).append((line, lon, lat, speed, to, sec))
-    for parts in orbits.values():
+    for orbit, parts in orbits.items():
         joined = [np.concatenate(a) for a in zip(*parts)]
         keep = np.unique(joined[0], return_index=True)[1]
-        yield [a[keep] for a in joined]
+        yield os.path.basename(orbit), *(a[keep] for a in joined)
+
+
+def _along(x, y):
+    """Direction of flight at every cell on the flat map, as a unit vector (two arrays)."""
+    if len(x) < 2:
+        return np.zeros_like(x), np.ones_like(y)
+    dx, dy = np.gradient(x, axis=0), np.gradient(y, axis=0)
+    n = np.maximum(np.hypot(dx, dy), 1e-9)
+    dx, dy = dx / n, dy / n
+    lost = ~np.isfinite(dx)                                       # a neighbour has no position
+    return np.where(lost, np.nanmedian(dx), dx), np.where(lost, np.nanmedian(dy), dy)
 
 
 def wind(names, centre, t, path):
     """The ASCAT pass nearest in time that has wind near the centre (at its place at that time).
     KNMI gives the direction the wind blows TO."""
     best, broken = None, []
-    for line, lon, lat, speed, to, sec in _orbits(names, broken):
+    for orbit, line, lon, lat, speed, to, sec in _orbits(names, broken):
         sec += 631152000                                           # seconds since 1990 -> since 1970
         speed[np.isnan(to)] = np.nan
         x, y = pass_preview.flat(lon, lat, centre)
@@ -291,7 +393,15 @@ def wind(names, centre, t, path):
             x1, y1 = pass_preview.flat(lon[r] + 0.01 * u / np.cos(np.radians(lat[r])), lat[r] + 0.01 * v, centre)
             dx, dy = x1 - x[r], y1 - y[r]
             k = speed[r] / np.maximum(np.hypot(dx, dy), 1e-9)
-            best = {"t": when, "south": centre[1] < 0, "centre": (place["lon"], place["lat"]),
+            ok, sat = inside[r], re.search(r"metop_?([abc])", orbit, re.I)
+            ax, ay = _along(x[r], y[r])
+            top = np.unravel_index(np.argmax(np.where(ok, speed[r], -1)), ok.shape)
+            best = {"t": when, "south": centre[1] < 0, "centre": (place["lon"], place["lat"]), "here": place,
+                    "sat": f"Metop-{sat[1].upper()}" if sat else None,
+                    "cells": {"x": x[r][ok], "y": y[r][ok], "speed": speed[r][ok], "ax": ax[ok], "ay": ay[ok]},
+                    "top": {"x": x[r][top], "y": y[r][top], "speed": speed[r][top],
+                            "lon": (lon[r][top] + 180) % 360 - 180, "lat": lat[r][top],
+                            "km": float(cyclone.distance(place["lat"], place["lon"], lat[r][top], lon[r][top]))},
                     **{n: a[4::8, 4::8][inside[r][4::8, 4::8]]     # one barb about every 100 km
                        for n, a in (("x", x[r]), ("y", y[r]), ("u", dx * k), ("v", dy * k))}}
     if best is None:
@@ -333,6 +443,8 @@ def draw(pic, show, T):
     ax = fig.add_subplot()
     ax.set_title(T["cm_title"](cyclone.utc(round(t / 60) * 60).strftime("%d.%m.%Y %H:%M")), loc="left")
     cyclone.base_map(ax, centre, (0, 0), HALF_KM)
+    for line in ax.lines[:-1]:                                     # degree lines, seen on any cloud colour
+        line.set(color="0.25", lw=0.8, path_effects=glow(2))
     ax.lines[-1].set(color=COLOUR["shore"], lw=1.1, path_effects=glow(2.2))
     marks = []
 
@@ -344,7 +456,7 @@ def draw(pic, show, T):
         im = ax.imshow(layers["clouds"]["k"], extent=(-HALF_KM, HALF_KM) * 2, origin="lower", zorder=0,
                        cmap="YlGnBu_r", vmin=210, vmax=285, interpolation="nearest")
         fig.colorbar(im, ax=ax, extend="both", shrink=0.8, pad=0.02,
-                     label=T["cm_clouds"] + ", " + when(layers["clouds"]))
+                     label=T["cm_clouds"](layers["clouds"]["sat"]) + ", " + when(layers["clouds"]))
     for name, style in (("jma", "--"), ("era5", "-")):
         if name in layers:
             d = layers[name]
@@ -381,9 +493,51 @@ def draw(pic, show, T):
                                     label=T["cm_moved"]))
     marks.append(Line2D([], [], color=COLOUR["shore"], lw=1.5, label=T["cy_shore"]))
     fig.legend(handles=marks, loc="outside lower left", ncols=1, frameon=False, fontsize=10)
-    credit = {"clouds": "Himawari-9: JMA, NOAA", "era5": "ERA5: Copernicus, ECMWF", "jma": "JRA-3Q: JMA",
+    sat = layers["clouds"]["sat"] if "clouds" in layers else ""
+    credit = {"clouds": "Himawari-9: JMA, NOAA" if sat == "Himawari-9" else f"{sat}: © {cyclone.utc(t).year} EUMETSAT", "era5": "ERA5: Copernicus, ECMWF", "jma": "JRA-3Q: JMA",
               "wind": f"ASCAT: © {cyclone.utc(t).year} EUMETSAT"}
     ax.annotate("; ".join(v for k, v in credit.items() if k in layers), (1, 0), (0, -22), ha="right", va="top",
+                xycoords="axes fraction", textcoords="offset points", fontsize=7.5, color="0.35")
+    return fig
+
+
+def draw_wind(pic, T):
+    """Map of the ASCAT wind speed, every cell in colour, for the pass in pic["layers"]["wind"].
+    The centres are at their places at the time of the wind. T: the texts. Returns the figure."""
+    centre, d = pic["centre"], pic["layers"]["wind"]
+    c, top, here = d["cells"], d["top"], d["here"]
+    glow = [patheffects.withStroke(linewidth=2.2, foreground="white")]
+    fig = Figure(figsize=(9, 9.6), layout="constrained")
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot()
+    minute = round(d["t"] / 60)
+    ax.set_title(T["cm_speed_title"](d["sat"], T["cm_when"](cyclone.utc(minute * 60), minute - round(pic["t"] / 60))),
+                 loc="left")
+    cyclone.base_map(ax, centre, (0, 0), HALF_KM)
+    ax.lines[-1].set(color=COLOUR["shore"], lw=1.1, path_effects=glow)
+    ax.set_facecolor("0.85")                                   # no measurement
+    half = 0.51 * CELL_KM                                      # a little more than half: no gaps between cells
+    corners = [np.stack([c["x"] + half * (i * c["ax"] - j * c["ay"]), c["y"] + half * (i * c["ay"] + j * c["ax"])], -1)
+               for i, j in ((-1, -1), (-1, 1), (1, 1), (1, -1))]
+    cmap = matplotlib.colormaps["viridis"]
+    cells = PolyCollection(np.stack(corners, 1), array=c["speed"], cmap=cmap, linewidths=0, antialiaseds=False,
+                           norm=BoundaryNorm(SPEED_STEPS, cmap.N, extend="max"), zorder=0)
+    ax.add_collection(cells, autolim=False)
+    fig.colorbar(cells, ax=ax, shrink=0.8, pad=0.02, ticks=SPEED_STEPS, format="%g", label=T["cm_speed_unit"])
+    marks = []
+    spots = [("cm_moved", "o", here["lon"], here["lat"])]
+    if here["other"]:
+        spots.append(("cm_moved2", "s", here["other"][1], here["other"][0]))
+    for key, mark, lon, lat in spots:
+        style = dict(marker=mark, mfc=COLOUR["centre"], mec="black", mew=1.4, ls="")
+        ax.plot(*pass_preview.flat(lon, lat, centre), ms=10, zorder=7, **style)
+        marks.append(Line2D([], [], ms=9, label=T[key], **style))
+    style = dict(marker="^", mfc="white", mec="#C62828", mew=2, ls="")
+    ax.plot(top["x"], top["y"], ms=11, zorder=8, **style)
+    marks.append(Line2D([], [], ms=9, label=T["cm_top"](top["speed"], top["lat"], top["lon"], top["km"]), **style))
+    marks.append(Line2D([], [], color=COLOUR["shore"], lw=1.5, label=T["cy_shore"]))
+    fig.legend(handles=marks, loc="outside lower left", ncols=1, frameon=False, fontsize=10)
+    ax.annotate(f"ASCAT: © {cyclone.utc(d['t']).year} EUMETSAT", (1, 0), (0, -22), ha="right", va="top",
                 xycoords="axes fraction", textcoords="offset points", fontsize=7.5, color="0.35")
     return fig
 

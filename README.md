@@ -14,6 +14,7 @@ Currently supported:
 | MODIS (infrared radiometer) | Aqua, Terra | NASA Earthdata | MxD11_L2, MxD07_L2, L2P |
 | VIIRS (infrared radiometer) | SNPP, NOAA-20, NOAA-21 | NASA Earthdata | VNP21 / VJ121 / VJ221, L2P |
 | AHI (infrared imager) | Himawari-9 | NOAA open data on Amazon | full-disk images, infrared bands |
+| SEVIRI (infrared imager) | Meteosat (0 degree service) | EUMETSAT Data Store | one infrared channel over an area |
 | ASCAT (wind scatterometer) | Metop-B, Metop-C | NASA PO.DAAC | wind over the sea, 12.5 km |
 
 The Cyclone tab also uses two reanalyses (models, not measurements): ERA5
@@ -39,13 +40,22 @@ Version 0.3.0 (December 2026). Each version is also a git tag (`v0.3.0`).
 - **`era5_get.py`** — downloads ERA5 sea level pressure and wind at 10 m
   (hourly, 0.25 degrees) over a box from the Copernicus Climate Data Store, as
   one `.nc` file. The size is checked before the download (`--max-mb`).
-  `--vars` chooses other quantities: `vapour`, `cloud` (cloud liquid water) or
-  `rain` (rain and snow of the hour before; alone only). `--hours` takes only
-  some hours of each day.
+  `--vars` chooses other quantities: `vapour`, `cloud` (cloud liquid water),
+  `rain` (rain and snow of the hour before; alone only), `seatemp` (sea surface
+  temperature) or `t500` (air temperature at 500 hPa; alone only). `--hours`
+  takes only some hours of each day.
 - **`himawari_get.py`** — downloads Himawari-9 infrared images (every 10
   minutes, no account): only the chosen strips of the full image, 1 (north) to
   10 (south). The sizes are checked before the download (`--max-mb`).
   Standard library only.
+- **`meteosat_get.py`** — downloads one infrared channel (10.8 um) of Meteosat,
+  every 15 minutes, for the Atlantic, Europe and Africa, which Himawari-9 does
+  not see. EUMETSAT cuts out the area first, so about 1-2 MB come instead of
+  140 MB; the real size is shown and the program asks (`--yes` answers).
+  Nothing is downloaded twice. EUMETSAT account needed. Show "copyright (year)
+  EUMETSAT" with the data.
+- **`logins.py`** — keeps the EUMETSAT and NASA Earthdata logins in the Windows
+  Credential Manager, if you allow it (not started by itself).
 - **`ascat_get.py`** — downloads ASCAT wind speed and direction over the sea
   (Metop-B, Metop-C, 12.5 km) from NASA PO.DAAC: only the scan lines over a
   box, as one `.nc` file per pass. `--whole` takes whole orbit files. Show
@@ -86,11 +96,11 @@ Version 0.3.0 (December 2026). Each version is also a git tag (`v0.3.0`).
   6 hours, whole globe, about 0.5 MB per file) from NSF NCAR. No account.
   Nothing is downloaded twice.
 - **`cyclone.py`** — finds and draws the path of a cyclone centre in the ERA5
-  pressure files, and searches JAXA's catalogue for the passes over it, for the
+  pressure files, draws the graph of its pressure, and searches JAXA's catalogue for the passes over it, for the
   Cyclone tab (not started by itself).
 - **`cyclone_map.py`** — reads and draws the pictures of the Cyclone tab
-  (not started by itself): Himawari-9 clouds, pressure lines of ERA5 and of JMA
-  (JRA-3Q), ASCAT wind, centres and shoreline; and four small maps of water
+  (not started by itself): Himawari-9 or Meteosat clouds, pressure lines of ERA5 and of JMA
+  (JRA-3Q), ASCAT wind, centres and shoreline; a map of ASCAT wind speed; and four small maps of water
   vapour, cloud water and precipitation from ERA5.
 - **`pass_preview.py`** — draws the small maps beside the passes in the
   Download and Cyclone tabs (not started by itself).
@@ -139,6 +149,7 @@ kept in subfolders:
 | `data/gmi` | GMI files |
 | `data/era5` | ERA5 files written by `era5_get.py` |
 | `data/himawari` | Himawari-9 images downloaded by `himawari_get.py` |
+| `data/meteosat` | Meteosat images written by `meteosat_get.py` |
 | `data/ascat` | ASCAT wind files written by `ascat_get.py` |
 | `data/jra3q` | JRA-3Q pressure files of JMA (`anl_surf125.YYYYMMDDHH`), downloaded by `jra3q_get.py` |
 | `data/shoreline` | shoreline files; the one for Kara-Bogaz-Gol is included |
@@ -201,6 +212,10 @@ The interface can be used from this computer only. Tabs:
   (UTC), hour by hour, forward and back, in the ERA5 pressure of `data/era5`
   (from `era5_get.py`): map with the shoreline, and table. The path ends where
   the low has no centre of its own any more; it never jumps to another low.
+  Under it, a graph shows the pressure in the centre against time: the largest
+  fall in 24 hours, the limit for an explosive cyclone at that latitude
+  (24 hPa x sin(latitude) / sin(60), Sanders and Gyakum, 1980) and, if the files
+  are in `data/jra3q`, the JMA pressure every 6 hours.
   An accepted path is saved in `data/cyclone_archive`. "Saved cyclones" at the top
   of the tab lists them in order of time: "Open" brings one back with its path and
   passes, without internet; "Remove from the list" leaves all data in place.
@@ -213,12 +228,16 @@ The interface can be used from this computer only. Tabs:
   first or after the last hour of the path count too (needs the internet, no account;
   no data are downloaded).
   "Draw the picture" makes one map for the time of the chosen pass from files in
-  `data`: clouds (`himawari_get.py`, at most 30 minutes from the pass), pressure
+  `data`: clouds (`himawari_get.py`, or `meteosat_get.py` where Himawari-9
+  does not see the centre; at most 30 minutes from the pass), pressure
   lines of ERA5 and of JMA, wind (`ascat_get.py`, at most 6 hours) and centres.
   Each layer can be hidden and shows its own time; missing data are named, with
-  their size. Buttons download the missing Himawari-9 image, JMA pressure and ERA5
+  their size. Buttons download the missing Himawari-9 or Meteosat image, JMA pressure and ERA5
   maps, and the picture is then drawn again. The JMA lines need JRA-3Q files (`anl_surf125.YYYYMMDDHH`) in
   `data/jra3q` and the library `eccodes` (`pip install eccodes`, optional).
+  If there is ASCAT wind, a map of the wind speed follows: every 12.5 km cell in
+  colour, with the centres at the time of the wind and the highest wind. ASCAT
+  usually reads too low above about 25 m/s.
   Under it are four small maps of the same area from ERA5 (a model, not a
   measurement): total water vapour and cloud liquid water at the nearest full
   hour, precipitation of the hour with the pass and of the 24 hours before.
@@ -238,7 +257,16 @@ The interface can be used from this computer only. Tabs:
   login that works (`data/download_login.json`, not in git); the key itself is
   never stored.
 
-The language can be switched in the sidebar.
+The language can be switched in the sidebar. The choice is kept in
+`data/interface.json` (not in git) for the next start; without it the interface
+is in Russian.
+
+"Remember keys and passwords on this computer" in "Advanced settings" (Windows
+only, off at first): the EUMETSAT and NASA Earthdata logins that you type in the
+window of a download command are then kept by Windows, encrypted, in its
+Credential Manager, and are not asked again. Nothing secret is written into the
+project folder. Any program of the same Windows user can read them. "Delete saved
+logins" removes them.
 
 ## Accounts
 
@@ -247,8 +275,12 @@ The language can be switched in the sidebar.
   never stored by the scripts; the server key is checked before each
   connection.
 - **NASA Earthdata** (https://urs.earthdata.nasa.gov/) for ICESat-2, MODIS,
-  VIIRS and ASCAT data. The user name and password are asked at run time and never
-  stored. The login token is sent only to `https` hosts under `nasa.gov`.
+  VIIRS and ASCAT data. The user name and password are asked at run time and not
+  stored, except by `ascat_get.py` if you tick the box for it (see "Remember keys and
+  passwords" above). The login token is sent only to `https` hosts under `nasa.gov`.
+- **EUMETSAT** (https://user.eumetsat.int/) for Meteosat images. The consumer key and
+  secret from https://api.eumetsat.int/api-key/ are asked at run time and not stored
+  unless you tick the same box.
 - **Copernicus Climate Data Store** (https://cds.climate.copernicus.eu/) for
   ERA5. Accept the licence once, at the bottom of the "Download" page of "ERA5
   hourly data on single levels". Put the two lines `url: ...` and `key: ...`
@@ -267,9 +299,11 @@ python amsr3_get.py --inst AMSR2 --start 2025-09-18 --user NAME --key "C:\keys\p
 python amsr3_get.py --inst GMI --start 2025-10-18 --user NAME --key "C:\keys\privatekey.key"
 python era5_get.py --box 135 185 30 65 --start 2026-11-28 --end 2026-11-30
 python era5_get.py --vars rain --box 135 185 30 65 --start 2026-11-28 --end 2026-11-30
+python era5_get.py --vars t500 --hours 0 6 12 18 --box 140 165 46 62 --start 2026-12-13
 python jra3q_get.py --start 2026-11-28 --end 2026-11-30
 python jra3q_get.py --start 2026-11-29 --hours 12
 python himawari_get.py --time "2026-11-29 14:30" "2026-11-30 00:20" --strips 1 2
+python meteosat_get.py --time "2026-10-14 04:24" --box -58 8 48 70
 python ascat_get.py --sat C --time "2026-11-29 22:13" "2026-11-29 23:53" --box 143 190 40 64
 python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"
 python bathy_line.py --lang ru

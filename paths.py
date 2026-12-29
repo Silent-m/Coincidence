@@ -23,6 +23,7 @@ FOLDERS = {
     "gmi": "data/gmi",
     "era5": "data/era5",
     "himawari": "data/himawari",
+    "meteosat": "data/meteosat",
     "ascat": "data/ascat",
     "jra3q": "data/jra3q",
     "shoreline": "data/shoreline",

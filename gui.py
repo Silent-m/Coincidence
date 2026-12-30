@@ -13,8 +13,8 @@ a new file in data/cyclone_passes after each search for passes over a cyclone, a
 request, and the downloaded areas in data/amsr3_subsets, data/amsr2_subsets or data/gmi_subsets. Data and results are looked for in their subfolders (see paths.py) and at
 the top of the project folder. A file that exists is never overwritten (_2, _3 ... are added).
 There are two exceptions: data/download_login.json, the last G-Portal user name and key path that
-worked (never the key itself), and data/interface.json, the language chosen last and the box for
-remembered logins. The logins themselves are kept by Windows (see logins.py).
+worked (never the key itself), and data/interface.json, the language and the cloud colours chosen last and the
+box for remembered logins. The logins themselves are kept by Windows (see logins.py).
 """
 
 import contextlib
@@ -1581,6 +1581,10 @@ def _read_picture(cy, t):
                      "small": cyclone_map.read_small(cy["path"], t, names["era5"])}
 
 
+def _on_colours():
+    save_setting("cloud_colours", st.session_state["cm_colours"])
+
+
 def _cyclone_picture(cy, p):
     """The main picture for the pass p: a button, a tick box for each layer, the map; then wind speed and the small maps."""
     st.markdown("---")
@@ -1605,9 +1609,17 @@ def _cyclone_picture(cy, p):
             box.checkbox(L["cm_layers"][name], False, key=f"cm_off_{name}", disabled=True)
         elif box.checkbox(L["cm_layers"][name], True, key=f"cm_on_{name}"):
             show.append(name)
-    if pic.get("shown") != (show, _L):           # drawn again only after a change
-        pic["fig"] = cyclone_map.draw(pic["data"], show, L)
-        pic["png"], pic["shown"] = amsr3_map.png_bytes(pic["fig"], dpi=130), (show, _L)
+    names = list(cyclone_map.CLOUD_COLOURS)
+    if st.session_state.get("cm_colours") not in names:      # first time, or another tab was open: the last choice
+        kept = logins.settings().get("cloud_colours")
+        st.session_state["cm_colours"] = kept if kept in names else names[0]
+    colours = st.session_state["cm_colours"]
+    if "clouds" in show:
+        colours = st.columns([1, 2])[0].selectbox(L["cm_colours"], names, key="cm_colours", on_change=_on_colours,
+                                                  format_func=lambda k: L["cm_colour_names"][k])
+    if pic.get("shown") != (show, _L, colours):  # drawn again only after a change
+        pic["fig"] = cyclone_map.draw(pic["data"], show, L, colours)
+        pic["png"], pic["shown"] = amsr3_map.png_bytes(pic["fig"], dpi=130), (show, _L, colours)
     st.columns([4, 1])[0].image(pic["png"], width="stretch")
     st.caption(L["cm_note"])
     if st.button(L["save"], key="cm_save"):

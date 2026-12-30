@@ -36,7 +36,7 @@ import numpy as np
 from matplotlib import patheffects
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.collections import PolyCollection
-from matplotlib.colors import BoundaryNorm
+from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
@@ -50,6 +50,9 @@ HALF_KM = 1200                 # the map reaches this far from the centre
 STEP_KM = 2                    # pixel of the cloud picture
 MAX_AGE = {"clouds": 30 * 60, "jma": 3 * 3600, "wind": 6 * 3600}   # seconds from the picture time
 LEVELS = np.arange(880, 1081, 4)
+# colours of the clouds from cold to warm: matplotlib's name, the part of it that is used (without the darkest
+# red and grey, on which the lines are hard to see) and the white edge of the pressure lines; the first is the usual one
+CLOUD_COLOURS = {"yellow": ("YlGnBu_r", 0, 1, 2.4), "red": ("RdYlBu_r", 0, 0.86, 4), "grey": ("gray_r", 0, 0.68, 3.4)}
 COLOUR = {"era5": "black", "jma": "#E65100", "wind": "#6A1B9A", "shore": "#C2185B", "centre": "#FFD600"}
 # small maps: name in the ERA5 files, unit (see cyclone.Pressure), colours, limits of the colour steps
 SMALL = {"vapour": ("tcwv", 1, "YlGnBu", (0, 2, 4, 6, 8, 10, 15, 20, 25, 30, 40, 50)),
@@ -510,8 +513,9 @@ def read(path, t, names):
     return {"t": t, "centre": centre, "layers": layers, "missing": missing}
 
 
-def draw(pic, show, T):
-    """The picture with the layers named in `show`. T: the texts (cm_* and cy_* keys). Returns the figure."""
+def draw(pic, show, T, colours="yellow"):
+    """The picture with the layers named in `show`. T: the texts (cm_* and cy_* keys); colours: of the
+    clouds, a key of CLOUD_COLOURS. Returns the figure."""
     centre, t = pic["centre"], pic["t"]
     layers = {k: v for k, v in pic["layers"].items() if k in show}
     glow = lambda w: [patheffects.withStroke(linewidth=w, foreground="white")]
@@ -529,9 +533,12 @@ def draw(pic, show, T):
         minute = round(layer["t"] / 60)
         return T["cm_when"](cyclone.utc(minute * 60), minute - round(t / 60))
 
+    edge = 2.4
     if "clouds" in layers:
+        name, first, last, edge = CLOUD_COLOURS[colours]
+        cmap = ListedColormap(matplotlib.colormaps[name](np.linspace(first, last, 256)))
         im = ax.imshow(layers["clouds"]["k"], extent=(-HALF_KM, HALF_KM) * 2, origin="lower", zorder=0,
-                       cmap="YlGnBu_r", vmin=210, vmax=285, interpolation="nearest")
+                       cmap=cmap, vmin=210, vmax=285, interpolation="nearest")
         fig.colorbar(im, ax=ax, extend="both", shrink=0.8, pad=0.02,
                      label=T["cm_clouds"](layers["clouds"]["sat"]) + ", " + when(layers["clouds"]))
     for name, style in (("jma", "--"), ("era5", "-")):
@@ -539,7 +546,7 @@ def draw(pic, show, T):
             d = layers[name]
             c = ax.contour(d["x"], d["y"], d["p"], levels=LEVELS, colors=COLOUR[name], linestyles=style,
                            linewidths=[1.7 if v % 20 == 0 else 0.9 for v in LEVELS], zorder=3)
-            c.set_path_effects(glow(2.4))
+            c.set_path_effects(glow(edge))
             for text in ax.clabel(c, levels=[v for v in LEVELS if v % 20 == 0], fmt="%d", fontsize=10):
                 text.set(path_effects=glow(3), zorder=6)            # above the wind
             marks.append(Line2D([], [], color=COLOUR[name], ls=style, lw=1.5, label=f"{T['cm_' + name]}, {when(d)}"))

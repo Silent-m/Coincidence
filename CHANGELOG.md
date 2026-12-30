@@ -5,6 +5,7 @@ What changed for users, newest first.
 ## Unreleased
 
 ### Added
+- Cyclone tab: "Cloud colours" changes the colours of the cloud picture: blue to yellow (as before), blue to red, or grey with cold clouds white. The choice is remembered for the next start; the temperature scale stays the same.
 - Cyclone tab: the picture can also be made for a time typed by hand, inside the hours of the path. No list of passes is needed, so it works when JAXA's catalogue does not answer.
 - Cyclone tab: where Himawari-9 does not see the cyclone, the picture shows the clouds from Meteosat. A button downloads the missing image.
 - Cyclone tab: where Himawari-9 does not see the cyclone, the picture shows the clouds from AVHRR on Metop-B or Metop-C if `data/avhrr` has an image within 30 minutes; otherwise from Meteosat.

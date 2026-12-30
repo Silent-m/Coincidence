@@ -240,6 +240,8 @@ The interface can be used from this computer only. Tabs:
   `data`: clouds (`himawari_get.py`; where Himawari-9 does not see the
   centre, `avhrr_get.py` or else `meteosat_get.py`; at most 30 minutes from the pass), pressure
   lines of ERA5 and of JMA, wind (`ascat_get.py`, at most 6 hours) and centres.
+  "Cloud colours" changes the colours of the clouds: blue to yellow, blue to red, or
+  grey with cold clouds white; the temperature scale stays the same.
   Each layer can be hidden and shows its own time; missing data are named, with
   their size. Buttons download the missing Himawari-9 or Meteosat image, JMA pressure and ERA5
   maps, and the picture is then drawn again. The JMA lines need JRA-3Q files (`anl_surf125.YYYYMMDDHH`) in
@@ -268,7 +270,7 @@ The interface can be used from this computer only. Tabs:
 
 The language can be switched in the sidebar. The choice is kept in
 `data/interface.json` (not in git) for the next start; without it the interface
-is in Russian.
+is in Russian. The cloud colours chosen last are kept there too.
 
 "Remember keys and passwords on this computer" in "Advanced settings" (Windows
 only, off at first): the EUMETSAT and NASA Earthdata logins that you type in the

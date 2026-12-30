@@ -458,6 +458,8 @@ _T = {
   "cm_drawing":   "Reading the files and drawing…",
   "cm_layers":    {"clouds": "Clouds", "era5": "ERA5 lines", "jma": "JMA lines", "wind": "Wind",
                    "centres": "Centres"},
+  "cm_colours":   "Cloud colours (cold to warm)",
+  "cm_colour_names": {"yellow": "Blue to yellow", "red": "Blue to red", "grey": "Grey (cold clouds white)"},
   "cm_title":     lambda t: f"Cyclone, {t} UTC",
   "cm_when":      lambda t, m: f"{t:%d.%m %H:%M} UTC" + (
                       f" ({_h_min(abs(m), 'h', 'min')} {'later' if m > 0 else 'earlier'})" if m else ""),
@@ -1037,6 +1039,8 @@ _T = {
   "cm_drawing":   "Читаю файлы и строю карту…",
   "cm_layers":    {"clouds": "Облачность", "era5": "Изобары ERA5", "jma": "Изобары JMA", "wind": "Ветер",
                    "centres": "Центры"},
+  "cm_colours":   "Цвета облачности (от холодных к тёплым)",
+  "cm_colour_names": {"yellow": "От синего к жёлтому", "red": "От синего к красному", "grey": "Оттенки серого (холодные облака белые)"},
   "cm_title":     lambda t: f"Циклон, {t} UTC",
   "cm_when":      lambda t, m: f"{t:%d.%m %H:%M} UTC" + (
                       f" (на {_h_min(abs(m), 'ч', 'мин')} {'позже' if m > 0 else 'раньше'})" if m else ""),

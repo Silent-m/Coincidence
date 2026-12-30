@@ -389,6 +389,9 @@ _T = {
       f"Largest fall in 24 hours: **{fall:.1f} hPa**, from {a} to {b} UTC. Limit for an explosive cyclone at "
       f"the mean latitude of these hours ({lat:.1f}°): {limit:.1f} hPa. Fall / limit = **{ratio:.2f}**: "
       + ("**explosive**." if ratio >= 1 else "**not explosive** on this path.")),
+  "cg_low_lat":   lambda fall, a, b, border: (
+      f"Largest fall in 24 hours: **{fall:.1f} hPa**, from {a} to {b} UTC. "
+      f"The limit for an explosive cyclone is not used closer than {border}° to the equator."),
   "cg_short":     "The path is shorter than 24 hours, so the fall in 24 hours cannot be given.",
   "cg_no_fall":   "On this path the pressure does not fall over any 24 hours.",
   "cg_note":      ("Limit: 24 hPa × sin(latitude) / sin(60°) in 24 hours (Sanders and Gyakum, 1980). Only the hours "
@@ -965,6 +968,9 @@ _T = {
       + f"Порог для взрывного циклона на средней широте за это время ({lat:.1f}°): {limit:.1f}".replace(".", ",")
       + " гПа. Отношение падения к порогу: **" + f"{ratio:.2f}".replace(".", ",") + "**. "
       + ("Циклон **взрывной**." if ratio >= 1 else "На этой траектории циклон **не взрывной**.")),
+  "cg_low_lat":   lambda fall, a, b, border: (
+      "Наибольшее падение давления за 24 часа: **" + f"{fall:.1f}".replace(".", ",") + f" гПа**, с {a} до {b} UTC. "
+      f"Ближе {border}° к экватору порог для взрывного циклона не применяется."),
   "cg_short":     "Траектория короче 24 часов, поэтому падение давления за 24 часа определить нельзя.",
   "cg_no_fall":   "На этой траектории давление ни за какие 24 часа не понизилось.",
   "cg_note":      ("Порог: 24 гПа × sin(широта) / sin(60°) за 24 часа (Sanders, Gyakum, 1980). Учитываются только "

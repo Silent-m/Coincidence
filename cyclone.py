@@ -56,6 +56,7 @@ SLOW_KM = 300       # ... unless it is this close to the last place: the cyclone
 SAME_KM = 100       # lows closer than this are one centre (the deepest counts)
 NEAR_KM = 700       # another centre within this distance is reported ...
 NEAR_HPA = 2        # ... if it is this much deeper than the mean 150-250 km around it
+LOW_LAT = 20        # nearer to the equator than this the limit for an explosive cyclone is not used
 JMA_NEAR = 250      # graph: a JMA centre this close to the ERA5 centre of the same hour is the same low
 EDGE_S = 1800       # passes this long before the first or after the last hour of the path count too
 AROUND_KM = 500     # a pass: which part of this circle around the centre does it cover?
@@ -517,16 +518,17 @@ def saved_path(entry, names):
 def largest_fall(rows):
     """The largest fall of the pressure in 24 hours on the path: {"a", "b": first and last row, "hpa",
     "lat": mean latitude of these hours (without sign), "limit": fall of an explosive cyclone there
-    (24 hPa x sin(lat) / sin(60)), "ratio": fall / limit}. None if the path is shorter than 24 hours."""
+    (24 hPa x sin(lat) / sin(60)), "ratio": fall / limit}. Below LOW_LAT degrees the limit goes to
+    zero and has no meaning: "limit" and "ratio" are None. None if the path is shorter than 24 hours."""
     by_time = {r["t"]: r for r in rows}
     pairs = [(r, by_time[r["t"] + 24 * HOUR]) for r in rows if r["t"] + 24 * HOUR in by_time]
     if not pairs:
         return None
     a, b = max(pairs, key=lambda p: p[0]["hpa"] - p[1]["hpa"])
     lat = abs(float(np.mean([r["lat"] for r in rows if a["t"] <= r["t"] <= b["t"]])))
-    limit = max(24 * math.sin(math.radians(lat)) / math.sin(math.radians(60)), 0.01)
     fall = float(a["hpa"] - b["hpa"])
-    return {"a": a, "b": b, "hpa": fall, "lat": lat, "limit": limit, "ratio": fall / limit}
+    limit = 24 * math.sin(math.radians(lat)) / math.sin(math.radians(60)) if lat >= LOW_LAT else None
+    return {"a": a, "b": b, "hpa": fall, "lat": lat, "limit": limit, "ratio": fall / limit if limit else None}
 
 
 def jma_points(rows, names):
@@ -562,8 +564,9 @@ def draw_pressure(path, jma, T):
         a, b = fall["a"], fall["b"]
         ends = utc(a["t"]), utc(b["t"])
         ax.axvspan(*ends, color="#FF8F00", alpha=0.13, lw=0, zorder=0, label=T["cg_window"](fall["hpa"]))
-        ax.plot(ends, [a["hpa"], a["hpa"] - fall["limit"]], "--", color="0.35", lw=1.6, zorder=2,
-                label=T["cg_limit"](fall["limit"], fall["lat"]))
+        if fall["limit"] is not None:
+            ax.plot(ends, [a["hpa"], a["hpa"] - fall["limit"]], "--", color="0.35", lw=1.6, zorder=2,
+                    label=T["cg_limit"](fall["limit"], fall["lat"]))
         ax.plot(ends, [a["hpa"], b["hpa"]], "o", ms=8, mfc="#FF8F00", mec="black", zorder=5)
     ax.margins(x=0.02, y=0.07)
     places = AutoDateLocator(minticks=4, maxticks=9, tz=dt.timezone.utc)

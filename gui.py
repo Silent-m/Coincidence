@@ -1457,7 +1457,10 @@ def _pressure_graph(cy):
         st.info(L["cg_no_fall"])
     else:
         a, b = (cyclone.utc(fall[k]["t"]).strftime("%d.%m.%Y %H:%M") for k in ("a", "b"))
-        st.markdown(L["cg_result"](fall["hpa"], a, b, fall["limit"], fall["lat"], fall["ratio"]))
+        if fall["limit"] is None:
+            st.markdown(L["cg_low_lat"](fall["hpa"], a, b, cyclone.LOW_LAT))
+        else:
+            st.markdown(L["cg_result"](fall["hpa"], a, b, fall["limit"], fall["lat"], fall["ratio"]))
     st.caption(L["cg_note"])
     if not cy["jma"]:
         st.caption(L["cg_no_jma"] if cy["jma_library"] else L["cg_library"])

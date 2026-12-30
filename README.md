@@ -60,6 +60,9 @@ Version 0.3.0 (December 2026). Each version is also a git tag (`v0.3.0`).
   night, at the same minute as the ASCAT wind of the same satellite. EUMETSAT
   cuts out the area first (a few MB instead of about 410 MB); the program asks
   before the download. Same EUMETSAT account and credit as `meteosat_get.py`.
+  `--time` is compared with a calculated orbit: more than 5 minutes from a pass over
+  the area, nothing is ordered and the nearest pass is named (only a warning on
+  dates outside 13 October - 9 December 2026, where the orbit is not tested).
 - **`logins.py`** — keeps the EUMETSAT and NASA Earthdata logins in the Windows
   Credential Manager, if you allow it (not started by itself).
 - **`ascat_get.py`** — downloads ASCAT wind speed and direction over the sea

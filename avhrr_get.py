@@ -6,7 +6,10 @@ them on a grid of longitude and latitude; only this part (a few MB) is downloade
 clouds near the poles, also in the polar night, at the same minute as the ASCAT wind of the
 same satellite.
 
---time is any minute of the pass over the area, for example the time of the ASCAT pass. The size
+--time is the time of the pass over the middle of the area, for example that of the ASCAT pass. It
+becomes the time of the clouds, so it is compared with a calculated orbit first: more than 5 minutes
+from the pass, nothing is ordered and the nearest pass is named. The orbit was compared with real
+passes of 13 October to 9 December 2026; on other dates there is only a warning. The size
 is estimated before the order: above --max-mb nothing is ordered. Before the download the program
 asks, and shows the size if the server tells it; --yes answers for you. Nothing is downloaded twice.
 
@@ -30,6 +33,7 @@ import re
 import sys
 
 import h5py
+import numpy as np
 import requests
 
 import paths
@@ -41,6 +45,51 @@ ORBIT = re.compile(r"AVHR_xxx_1B_(M\d\d)_(\d{14})Z_(\d{14})Z_")
 NAME = re.compile(r"Metop-([BC])_\d{8}T\d{4}Z_orbit(\d{8}T\d{6})Z_IR_108"
                   r"_W(-?\d+)_E(-?\d+)_S(-?\d+)_N(-?\d+)_([\d.]+)km(?:_\d+)?\.nc$")
 KM = 111.2                                       # one degree of latitude
+# circular orbits, 412 in 29 days: days after ORBIT0 of a pass over the equator to the north, longitude there;
+# as in tools/low_check.py, but 70 s (B) and 100 s (C) later, as measured by ASCAT
+ORBITS = {"B": (0.0576024, 292.605623), "C": (0.0018780, 321.836172)}
+ORBIT0 = dt.datetime(2026, 11, 28, tzinfo=dt.timezone.utc)
+TESTED = (dt.date(2026, 10, 13), dt.date(2026, 12, 9))         # real passes compared with these orbits
+SWATH = 1450                                     # km seen on each side of the track
+NEAR = 5                                         # minutes allowed between --time and the pass
+
+
+def nearest_pass(sat, when, box):
+    """Calculated time when the satellite passes the middle of the box, the nearest to this time;
+    None if it does not see the box within 12 hours."""
+    def distance(lat, lon):                      # km from the track; one row for each time
+        lat, lon = np.radians(lat), np.radians(lon)
+        h = np.sin((lat - lats) / 2) ** 2 + np.cos(lat) * np.cos(lats) * np.sin((lon - lons) / 2) ** 2
+        return 2 * np.degrees(np.arcsin(np.sqrt(np.clip(h, 0, 1)))) * KM
+
+    west, east, south, north = box
+    first, lon0 = ORBITS[sat]
+    seconds = np.arange(-12 * 3600, 12 * 3600 + 1, 10)[:, None]
+    days = ((when - ORBIT0).total_seconds() + seconds) / 86400 - first
+    u, tilt = 2 * np.pi * days * 412 / 29, np.radians(98.7)
+    lats = np.arcsin(np.sin(tilt) * np.sin(u))
+    lons = np.radians(lon0 - 360 * days) + np.arctan2(np.cos(tilt) * np.sin(u), np.cos(u))
+    middle = distance((south + north) / 2, (west + east) / 2)[:, 0]
+    y, x = (k.ravel() for k in np.meshgrid(np.linspace(south, north, 9), np.linspace(west, east, 9)))
+    box_km = distance(y, x).min(axis=1)
+    found = [i for i in np.flatnonzero((middle[1:-1] < middle[:-2]) & (middle[1:-1] <= middle[2:])) + 1
+             if box_km[max(i - 30, 0):i + 31].min() <= SWATH]
+    if not found:
+        return None
+    return when + dt.timedelta(seconds=int(min(seconds[found, 0], key=abs)))
+
+
+def check_time(sat, when, box):
+    """Stop if this is not the time of a pass over the box; only warn on dates where the orbit is not tested."""
+    best = nearest_pass(sat, when, box)
+    if best and abs(best - when) <= dt.timedelta(minutes=NEAR):
+        return
+    text = f"{when:%Y-%m-%d %H:%M} UTC is not the time of a pass of Metop-{sat} over this area. "
+    text += (f"The nearest pass, calculated: {best + dt.timedelta(seconds=30):%Y-%m-%d %H:%M} UTC, a few minutes more or less."
+             if best else "No pass within 12 hours.")
+    if TESTED[0] <= when.date() <= TESTED[1]:
+        raise Failed("nothing ordered: " + text)
+    print(f"  WARNING: {text} The calculation is not tested for this date; check the time yourself.")
 
 
 def find_orbit(sat, when):
@@ -163,7 +212,7 @@ def main():
     ap = argparse.ArgumentParser(description="Download one infrared channel of AVHRR (Metop) over an area.")
     ap.add_argument("--sat", choices=tuple(SATELLITES), required=True, help="Metop-B or Metop-C")
     ap.add_argument("--time", type=utc_time, required=True, metavar='"YYYY-MM-DD HH:MM"',
-                    help="time of the pass over the area, UTC")
+                    help="time of the pass over the middle of the area, UTC")
     ap.add_argument("--box", nargs=4, type=float, required=True, metavar=("W", "E", "S", "N"))
     ap.add_argument("--km", type=float, default=2, help="step of the grid from south to north, km (default 2; the camera sees about 1)")
     ap.add_argument("--max-mb", type=float, default=10, help="stop if the file is larger (default 10)")
@@ -180,6 +229,7 @@ def main():
     box = [math.floor(W), math.ceil(E), math.floor(S), math.ceil(N)]
 
     try:
+        check_time(a.sat, a.time, box)
         found = find_orbit(a.sat, a.time)
         if found is None:
             sys.exit(f"No AVHRR file of Metop-{a.sat} contains {a.time:%Y-%m-%d %H:%M} UTC.")

@@ -122,7 +122,9 @@ def covers(lats, lons, box):
 
 def already_there(folder, box, names, times):
     """{(name, time): (file, True if an early version)} for what is saved over the whole box.
-    times: seconds since 1970. All values that count are read, so damaged files do not count."""
+    times: seconds since 1970. All values that count are read, so damaged files do not count.
+    seatemp has no values on land: an hour counts if it has a value in every cell that has one
+    at any hour of the file."""
     have = {}
     for file in sorted(glob.glob(os.path.join(glob.escape(folder), "*.nc"))):
         try:
@@ -142,12 +144,21 @@ def already_there(folder, box, names, times):
                         continue
                     if level and f["pressure_level"][0] != 500:
                         continue
-                    full = np.any if name == "seatemp" else np.all     # the sea has no values on land
+                    need = np.ones((len(lats), len(lons)), bool)       # cells that must have a value
+                    if name == "seatemp":
+                        need[:] = False
+                        for i in range(len(hours)):
+                            try:
+                                need |= np.isfinite(f["sst"][i])
+                            except Exception:    # damaged at this hour
+                                continue
+                        if not need.any():
+                            continue
                     for i, t in enumerate(hours):
                         if t not in times or (name, t) in have:
                             continue
                         try:
-                            if not all(full(np.isfinite(f[k][i])) for k in SHORT[name]):
+                            if not all(np.isfinite(f[k][i])[..., need].all() for k in SHORT[name]):
                                 continue
                         except Exception:        # damaged at this hour
                             continue

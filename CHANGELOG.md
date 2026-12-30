@@ -26,6 +26,7 @@ What changed for users, newest first.
 - Downloads: if the files of a pass cannot all be given their final names, none of them stays, and the next try downloads the pass again. Before, the pass could count as downloaded without its text files.
 - Cyclone tab: a cancelled search for passes stops before its next request to the catalogue.
 - Meteosat images: a file that cannot be read no longer counts as downloaded. A new file is checked before it gets its final name, and the Cyclone tab offers the download again if the saved file is damaged.
+- `era5_get.py`: an hour of sea surface temperature with a part of the sea missing no longer counts as downloaded. Before, one cell with a value was enough.
 
 ### Changed
 - All tabs: the fields take only values that make sense. Latitude and longitude have at most 2 digits after the point and stay on the globe; the radius is 1-2000 km, the time gap at most 1440 minutes, and dates end today (UTC). A digit too many is not taken.

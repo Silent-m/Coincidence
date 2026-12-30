@@ -1479,9 +1479,13 @@ def _layer_missing(name, kind, detail, t):
         st.info(L[f"cm_{kind}"])
         if kind == "library":
             st.code(f"{PYTHON} -m pip install eccodes", language=None)
-    elif kind == "meteosat":                     # clouds where Himawari-9 does not see
+    elif kind in ("meteosat", "meteosat_bad"):   # clouds where Himawari-9 does not see
+        if kind == "meteosat_bad":               # the file is there, but damaged: it can be downloaded again
+            detail, text = detail
+            _layer_missing(name, "bad", text, t)
+        else:
+            st.info(L["cm_no_meteosat"])
         command = ["--time", f"{cyclone.utc(round(t / 60) * 60):%Y-%m-%d %H:%M}", "--box", *map(str, detail)]
-        st.info(L["cm_no_meteosat"])
         if logins.use("eumetsat"):
             _job_button("meteosat", 1.5, t, [("meteosat_get.py", [*command, "--yes"])])
         else:                                    # the key and the secret can only be typed in a window of their own
@@ -1637,7 +1641,7 @@ def _cyclone_picture(cy, p):
             _job_progress(source)
         _job_result(source, t)
     for name, kind, detail in pic["data"]["missing"]:
-        if name not in jobs and kind not in jobs:     # otherwise on its way
+        if name not in jobs and kind.removesuffix("_bad") not in jobs:     # otherwise on its way
             _layer_missing(name, kind, detail, t)
     _wind_map(pic, p)
     _small_maps(pic, p)

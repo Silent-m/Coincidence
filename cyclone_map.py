@@ -89,6 +89,7 @@ BAD = {"knmi_quality_control_fails": 131072, "variational_quality_control_fails"
 class Missing(Exception):
     """This layer cannot be drawn. kind: "none" (no file near this time), "part" (only some
     strips), "meteosat" (no Meteosat image near this time; detail: the area W E S N to download),
+    "meteosat_bad" (the nearest one is damaged; detail: that area and the text),
     "unseen" (outside the image), "library" or "bad" (damaged file, text in detail)."""
 
     def __init__(self, kind, detail=None):
@@ -206,7 +207,8 @@ def meteosat_box(centre):
 
 
 def meteosat(names, centre, t, lon, lat):
-    """The nearest Meteosat image on the map with these longitudes and latitudes."""
+    """The nearest Meteosat image on the map with these longitudes and latitudes. A damaged file is
+    passed over if another file of the same image can be read."""
     if meteosat_time(*centre, 0) is None:
         raise Missing("unseen")
     found = []
@@ -220,7 +222,15 @@ def meteosat(names, centre, t, lon, lat):
                 found.append((age, -(e - w) * (n - s), name))      # the larger area first
     if not found:
         raise Missing("meteosat", meteosat_box(centre))
-    sat, data, first, left, sec = read_meteosat(min(found)[2])
+    broken = []
+    for name in [name for age, _, name in sorted(found) if age == min(found)[0]]:
+        try:
+            sat, data, first, left, sec = read_meteosat(name)
+            break
+        except BROKEN as e:
+            broken.append(f"{os.path.basename(name)}: {type(e).__name__}: {e}")
+    else:
+        raise Missing("meteosat_bad", (meteosat_box(centre), "\n".join(broken)))
     i, j = line_column(lon, lat, METEOSAT)
     here = int(np.clip(np.rint(line_column(*centre, METEOSAT)[0]) - first, 0, len(sec) - 1))
     i, j = i - first, j - left

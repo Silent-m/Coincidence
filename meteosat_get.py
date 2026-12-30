@@ -6,7 +6,8 @@ area; only this part (about 1-2 MB) is downloaded. One image every 15 minutes, a
 the satellite. Its use: clouds over the Atlantic, Europe and Africa, which Himawari-9 does not see.
 
 The image made nearest to the given time over the area is taken. The real size is shown before
-the download, and the program asks; --yes answers for you. Nothing is downloaded twice.
+the download, and the program asks; --yes answers for you. Nothing is downloaded twice, but a saved
+file that cannot be read does not count as downloaded.
 
 Needs a free EUMETSAT account. The key and the secret (https://api.eumetsat.int/api-key/) are
 asked at run time. They are kept only if "Remember keys and passwords on this computer" is ticked
@@ -94,13 +95,17 @@ def find_image(when, lon, lat):
 
 
 def saved(name, start, box):
-    """Path of a saved file of this image that covers the box, or None."""
+    """Path of a saved file of this image that covers the box and can be read, or None."""
     for p in glob.glob(os.path.join(glob.escape(paths.folder("meteosat")), "MSG*.nat")):
         m = cyclone_map.METEOSAT_NAME.search(p)
         if m and m[1] == name[:4] and m[2] == f"{start:%Y%m%dT%H%M%S}":
             w, e, s, n = map(int, m.groups()[2:])
             if w <= box[0] and e >= box[1] and s <= box[2] and n >= box[3]:
-                return p
+                try:
+                    cyclone_map.read_meteosat(p)
+                    return p
+                except cyclone_map.BROKEN as e:
+                    print(f"  {os.path.basename(p)}  cannot be read, not counted: {type(e).__name__}: {e}")
     return None
 
 
@@ -220,7 +225,7 @@ def free_name(path):
 
 
 def download(headers, output, out, size, max_mb):
-    """Download to a .part file, then give it its real name."""
+    """Download to a .part file, check it, then give it its real name."""
     part, got = free_name(out + ".part"), 0
     with open_file(headers, output) as r, open(part, "xb") as f:
         for block in r.iter_content(1 << 16):
@@ -230,13 +235,13 @@ def download(headers, output, out, size, max_mb):
             f.write(block)
     if size is not None and got != size:
         raise Failed(f"the file is not complete; it is kept as {part}")
+    try:
+        cyclone_map.read_meteosat(part)
+    except cyclone_map.BROKEN as e:
+        raise Failed(f"the file cannot be read ({type(e).__name__}: {e}); it is kept as {part}") from e
     out = free_name(out)
     os.rename(part, out)
     print(f"Written: {out} ({got / 1e6:.2f} MB)")
-    try:                                         # the file stays in any case
-        cyclone_map.read_meteosat(out)
-    except cyclone_map.BROKEN as e:
-        raise Failed(f"the file is saved, but cannot be read: {type(e).__name__}: {e}") from e
 
 
 def agreed(yes):

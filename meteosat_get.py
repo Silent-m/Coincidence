@@ -203,6 +203,28 @@ def forget(headers, job):
         pass
 
 
+def stop(headers, job):
+    """Stop and delete an order that EUMETSAT may still be working on. While it is cutting, it may refuse:
+    ask again until the order has been out of the list for a minute."""
+    end, gone = time.time() + WAIT, None
+    while time.time() < end:
+        r = ask(f"{API}/epcs/customisations", headers)
+        if r is not None and job not in [o["id"] for o in answer(r, "orders").json()["data"]]:
+            gone = gone or time.time()
+            if time.time() - gone >= 60:
+                return
+        elif r is not None:
+            gone = None
+            try:                                 # an order that has ended cannot be stopped: no harm
+                requests.put(f"{API}/epcs/customisations/{job}", headers=headers, timeout=TIMEOUT,
+                             json={"status": "killed"})
+            except requests.RequestException:
+                pass
+            forget(headers, job)
+        time.sleep(10)
+    raise Failed(f"order {job} is still there after {WAIT // 60} minutes")
+
+
 def open_file(headers, output):
     """Start the download of a finished cut; up to 3 tries."""
     for left in (2, 1, 0):
@@ -255,8 +277,9 @@ def agreed(yes):
 
 def get_image(headers, name, start, box, max_mb, yes):
     job = order(headers, name, box)
-    print("  ordered; EUMETSAT cuts out one channel and the area (usually a few minutes)")
     try:
+        print(f"  order number: {job}")          # gui.py reads this line: "Cancel" there deletes the order
+        print("  ordered; EUMETSAT cuts out one channel and the area (usually a few minutes)")
         outputs = [o for o in wait(headers, job) if o.lower().endswith(".nat")]
         if len(outputs) != 1:
             raise Failed(f"EUMETSAT prepared {len(outputs)} files of the expected kind, not 1; nothing downloaded")
@@ -280,13 +303,21 @@ def get_image(headers, name, start, box, max_mb, yes):
 
 def main():
     ap = argparse.ArgumentParser(description="Download one infrared channel of Meteosat over an area.")
-    ap.add_argument("--time", nargs="+", type=utc_time, required=True, metavar='"YYYY-MM-DD HH:MM"',
+    ap.add_argument("--time", nargs="+", type=utc_time, metavar='"YYYY-MM-DD HH:MM"',
                     help="time over the area, UTC; one or more")
-    ap.add_argument("--box", nargs=4, type=float, required=True, metavar=("W", "E", "S", "N"))
+    ap.add_argument("--box", nargs=4, type=float, metavar=("W", "E", "S", "N"))
     ap.add_argument("--max-mb", type=float, default=5, help="stop if an image is larger (default 5)")
     ap.add_argument("--yes", action="store_true", help="download without asking")
     ap.add_argument("--dry-run", action="store_true", help="show the images found and stop; no login")
+    ap.add_argument("--forget", metavar="ORDER", help="only stop and delete this order at EUMETSAT; no download")
     a = ap.parse_args()
+    if a.forget:
+        try:
+            return stop(login(), a.forget)
+        except (Failed, OSError, KeyError, ValueError) as e:
+            sys.exit(f"The order was not deleted: {e}")
+    if not a.time or not a.box:
+        ap.error("--time and --box are needed")
     W, E, S, N = a.box
     if not (-90 <= W < E <= 90 and -90 <= S < N <= 90):
         ap.error("--box: W E S N, with W < E and S < N; Meteosat sees at most 80 degrees each way")

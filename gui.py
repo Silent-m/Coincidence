@@ -387,8 +387,25 @@ def area_inputs(prefix):
 def _job_stop(job):
     """Stop a download for the picture of the cyclone, with the commands that still wait."""
     job["cancelled"] = True
-    if job["proc"] and job["proc"].poll() is None:
-        job["proc"].kill()
+    proc, reader, lines = job["proc"], job["reader"], job["lines"]
+    if proc and proc.poll() is None:
+        proc.kill()
+        reader.join(2)                           # the last lines
+        _order_forget(lines)
+
+
+def _order_forget(lines):
+    """A killed meteosat_get.py cannot delete its order at EUMETSAT, where the space for orders is
+    limited. A small hidden program does it; it goes on after "Exit" too."""
+    numbers = re.findall(r"^  order number: ([\w-]+)$", "\n".join(lines), re.M)
+    if numbers:                                  # the orders before the last one are deleted already
+        try:
+            subprocess.Popen(
+                [sys.executable, os.path.join(HERE, "meteosat_get.py"), f"--forget={numbers[-1]}"], cwd=HERE,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError:                          # not started: the order stays
+            pass
 
 
 # The browser remembers these choices by their label. When the labels change (other
@@ -1249,7 +1266,7 @@ def _job_start(source, t, commands):
         return
     st.session_state.setdefault("_cm_ended", {}).pop(source, None)
     job = jobs[source] = {"t": t, "began": time.time(), "count": len(commands), "n": 0, "proc": None,
-                          "lines": [], "log": [], "cancelled": False, "failed": False}
+                          "reader": None, "lines": [], "log": [], "cancelled": False, "failed": False}
 
     def work():
         for n, command in enumerate(commands, 1):
@@ -1261,7 +1278,8 @@ def _job_start(source, t, commands):
                 job["log"].append(f"{type(e).__name__}: {e}")
                 job["failed"] = True
                 return
-            job.update(proc=run["proc"], lines=run["lines"], n=n)
+            job.update(reader=run["reader"], lines=run["lines"], n=n)
+            job["proc"] = run["proc"]            # last: _job_stop looks at it first
             if job["cancelled"]:                 # "Cancel" came while the program was starting
                 run["proc"].kill()
             code = run["proc"].wait()

@@ -41,6 +41,8 @@ COLLECTION = "EO:EUM:DAT:MSG:HRSEVIRI"
 UTC = dt.timezone.utc
 TIMEOUT = 120
 WAIT = 45 * 60                                   # seconds to wait for the cut
+PAUSE = 15                                       # seconds before asking again when the server did not answer
+_used = []                                       # the key and the secret of this run, for a new pass
 
 
 class Failed(Exception):
@@ -56,6 +58,22 @@ def answer(r, doing):
     if r.status_code >= 400:
         text = " ".join(r.text.split())[:500]
         raise Failed(f"{doing}: the server answered {r.status_code} {r.reason}. {text}")
+    return r
+
+
+def ask(url, headers, **more):
+    """The answer of the server to one question, or None if it did not answer or is busy (5xx).
+    If the pass has run out (401), a new one is put into headers and the question is asked once more."""
+    try:
+        r = requests.get(url, headers=headers, timeout=TIMEOUT, **more)
+        if r.status_code == 401 and renew(headers):
+            r.close()
+            r = requests.get(url, headers=headers, timeout=TIMEOUT, **more)
+    except (requests.ConnectionError, requests.Timeout, Failed):      # Failed: no new pass, server busy
+        return None
+    if r.status_code >= 500:
+        r.close()
+        return None
     return r
 
 
@@ -95,12 +113,22 @@ def get_token(key, secret):
     return answer(r, "login").json()["access_token"]
 
 
+def renew(headers):
+    """Put a new pass into headers. Returns False if there is no key or it is refused."""
+    token = get_token(*_used) if _used else None
+    if token:
+        print("  new EUMETSAT pass (the old one had run out)")
+        headers["Authorization"] = f"Bearer {token}"
+    return bool(token)
+
+
 def login():
     """The kept key and secret, or those typed now. Returns the headers for the requests."""
     kept = logins.use("eumetsat")
     if kept:
         token = get_token(*kept)
         if token:
+            _used[:] = kept
             return {"Authorization": f"Bearer {token}"}
         print("The saved EUMETSAT key was refused.")
     if not sys.stdin or not sys.stdin.isatty():
@@ -111,6 +139,7 @@ def login():
     token = get_token(key, secret)
     if not token:
         raise Failed("EUMETSAT authentication failed: the key or the secret was refused")
+    _used[:] = key, secret
     if logins.remembered():
         print("Key and secret saved in the Windows Credential Manager." if logins.save("eumetsat", key, secret)
               else "Windows did not save the key and the secret; they will be asked again.")
@@ -138,7 +167,11 @@ def wait(headers, job):
     """Wait until the cut is ready. Returns the names of its files on the server."""
     last, end = None, time.time() + WAIT
     while time.time() < end:
-        r = requests.get(f"{API}/epcs/customisations/{job}", headers=headers, timeout=TIMEOUT)
+        r = ask(f"{API}/epcs/customisations/{job}", headers)
+        if r is None:
+            print("  EUMETSAT did not answer; asking again")
+            time.sleep(PAUSE)
+            continue
         state = answer(r, "order").json()[job]
         if state["status"] != last:
             last = state["status"]
@@ -156,14 +189,25 @@ def wait(headers, job):
 def forget(headers, job):
     """Delete the finished order on the server: the space for orders there is limited."""
     try:
-        requests.patch(f"{API}/epcs/customisations/delete", headers=headers, timeout=TIMEOUT, json={"uuids": [job]})
-    except requests.RequestException:
+        for _ in range(2):                       # a second time only with a new pass
+            r = requests.patch(f"{API}/epcs/customisations/delete", headers=headers, timeout=TIMEOUT,
+                               json={"uuids": [job]})
+            if r.status_code != 401 or not renew(headers):
+                break
+    except (requests.RequestException, Failed):
         pass
 
 
 def open_file(headers, output):
-    return answer(requests.get(f"{API}/epcs/download", headers=headers, timeout=TIMEOUT, stream=True,
-                               params={"path": output}), "download")
+    """Start the download of a finished cut; up to 3 tries."""
+    for left in (2, 1, 0):
+        r = ask(f"{API}/epcs/download", headers, stream=True, params={"path": output})
+        if r is not None:
+            return answer(r, "download")
+        if left:
+            print("  EUMETSAT did not answer; trying again")
+            time.sleep(PAUSE)
+    raise Failed("download: EUMETSAT did not answer, 3 tries")
 
 
 def free_name(path):

@@ -1575,7 +1575,8 @@ def _read_picture(cy, t):
         names = {k: [os.path.join(HERE, n) for n in files(pattern, folder)] for k, pattern, folder in (
             ("clouds", "HS_H09_*_B13_*.DAT.bz2", "himawari"), ("era5", "era5_*.nc", "era5"),
             ("jma", "anl_surf*.*", "jra3q"), ("wind", "ascat_*.nc", "ascat"))}
-        names["clouds"] += [os.path.join(HERE, n) for n in files("MSG*_IR_108_*.nat", "meteosat")]
+        names["clouds"] += [os.path.join(HERE, n) for n in files("MSG*_IR_108_*.nat", "meteosat")
+                            + files("Metop-*_IR_108_*.nc", "avhrr")]
         cy["pic"] = {"data": cyclone_map.read(cy["path"], t, names),
                      "small": cyclone_map.read_small(cy["path"], t, names["era5"])}
 

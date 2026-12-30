@@ -7,6 +7,8 @@ What changed for users, newest first.
 ### Added
 - Cyclone tab: the picture can also be made for a time typed by hand, inside the hours of the path. No list of passes is needed, so it works when JAXA's catalogue does not answer.
 - Cyclone tab: where Himawari-9 does not see the cyclone, the picture shows the clouds from Meteosat. A button downloads the missing image.
+- Cyclone tab: where Himawari-9 does not see the cyclone, the picture shows the clouds from AVHRR on Metop-B or Metop-C if `data/avhrr` has an image within 30 minutes; otherwise from Meteosat.
+- `avhrr_get.py`: downloads one infrared channel of AVHRR (Metop-B, Metop-C) over an area, for clouds near the poles. EUMETSAT account needed.
 - `meteosat_get.py`: downloads one infrared channel of Meteosat over an area (about 1-2 MB). The size is shown before the download. EUMETSAT account needed.
 - "Advanced settings": "Remember keys and passwords on this computer" (Windows, off at first) keeps the EUMETSAT and NASA Earthdata logins in the Windows Credential Manager; "Delete saved logins" removes them.
 - Cyclone tab: under the path, a graph of the pressure in the centre against time, with the largest fall in 24 hours, the limit for an explosive cyclone at that latitude, and JMA points if their files are in `data/jra3q`. It can be saved as a PNG.
@@ -15,7 +17,7 @@ What changed for users, newest first.
 - Cyclone tab: if the ERA5 pressure for the given place and time is missing, the button "Download ERA5 and JMA" gets it, together with the pressure of JMA (JRA-3Q). While ERA5 is still waiting, a rough first path from JMA is shown, every 6 hours; the hourly ERA5 path then takes its place. The progress is shown and the downloads can be cancelled. The commands are still there under "Run it by hand".
 - Cyclone tab: under the picture, buttons download the missing Himawari-9 image, JMA pressure and ERA5 maps (water vapour, cloud water, precipitation) instead of commands to run by hand. Each download shows its progress and can be cancelled; the picture is then drawn again by itself.
 - Download tab: when a download has finished, "Show the map" opens the Map tab with the new file and draws it. If the download gave several files, "Previous" and "Next" there go through them. Files that were already there count too.
-- `jra3q_get.py`: downloads JMA sea level pressure (JRA-3Q, every 6 hours, 1.25 degree grid). No account. Nothing is downloaded twice. `--hours` takes only chosen times of the day.
+- `jra3q_get.py`: downloads JMA sea level pressure (JRA-3Q, every 6 hours, 1.25 degree grid). No account. Nothing is downloaded twice. `--hours` takes only chosen times of the day. Older days come from NCAR's archive: only the needed hours, about 0.2 MB each, saved as `.nc`.
 
 ### Fixed
 - Exit: the program now always stops. Before, it could go on running unseen after the browser tab had closed, and the next start then showed the old copy.

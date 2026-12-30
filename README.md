@@ -15,6 +15,7 @@ Currently supported:
 | VIIRS (infrared radiometer) | SNPP, NOAA-20, NOAA-21 | NASA Earthdata | VNP21 / VJ121 / VJ221, L2P |
 | AHI (infrared imager) | Himawari-9 | NOAA open data on Amazon | full-disk images, infrared bands |
 | SEVIRI (infrared imager) | Meteosat (0 degree service) | EUMETSAT Data Store | one infrared channel over an area |
+| AVHRR (infrared imager) | Metop-B, Metop-C | EUMETSAT Data Store | one infrared channel over an area |
 | ASCAT (wind scatterometer) | Metop-B, Metop-C | NASA PO.DAAC | wind over the sea, 12.5 km |
 
 The Cyclone tab also uses two reanalyses (models, not measurements): ERA5
@@ -54,6 +55,11 @@ Version 0.3.0 (December 2026). Each version is also a git tag (`v0.3.0`).
   140 MB; the real size is shown and the program asks (`--yes` answers).
   Nothing is downloaded twice. EUMETSAT account needed. Show "copyright (year)
   EUMETSAT" with the data.
+- **`avhrr_get.py`** — downloads one infrared channel (10.8 um) of AVHRR on
+  Metop-B or Metop-C over an area: clouds near the poles, also in the polar
+  night, at the same minute as the ASCAT wind of the same satellite. EUMETSAT
+  cuts out the area first (a few MB instead of about 410 MB); the program asks
+  before the download. Same EUMETSAT account and credit as `meteosat_get.py`.
 - **`logins.py`** — keeps the EUMETSAT and NASA Earthdata logins in the Windows
   Credential Manager, if you allow it (not started by itself).
 - **`ascat_get.py`** — downloads ASCAT wind speed and direction over the sea
@@ -94,12 +100,13 @@ Version 0.3.0 (December 2026). Each version is also a git tag (`v0.3.0`).
   Download tab, for the Map tab (not started by itself).
 - **`jra3q_get.py`** — downloads the sea level pressure of JMA (JRA-3Q, every
   6 hours, whole globe, about 0.5 MB per file) from NSF NCAR. No account.
+  Older days come from NCAR's archive, only the needed hours (about 0.2 MB each).
   Nothing is downloaded twice.
 - **`cyclone.py`** — finds and draws the path of a cyclone centre in the ERA5
   pressure files, draws the graph of its pressure, and searches JAXA's catalogue for the passes over it, for the
   Cyclone tab (not started by itself).
 - **`cyclone_map.py`** — reads and draws the pictures of the Cyclone tab
-  (not started by itself): Himawari-9 or Meteosat clouds, pressure lines of ERA5 and of JMA
+  (not started by itself): Himawari-9, Metop (AVHRR) or Meteosat clouds, pressure lines of ERA5 and of JMA
   (JRA-3Q), ASCAT wind, centres and shoreline; a map of ASCAT wind speed; and four small maps of water
   vapour, cloud water and precipitation from ERA5.
 - **`pass_preview.py`** — draws the small maps beside the passes in the
@@ -150,8 +157,9 @@ kept in subfolders:
 | `data/era5` | ERA5 files written by `era5_get.py` |
 | `data/himawari` | Himawari-9 images downloaded by `himawari_get.py` |
 | `data/meteosat` | Meteosat images written by `meteosat_get.py` |
+| `data/avhrr` | AVHRR images of Metop written by `avhrr_get.py` |
 | `data/ascat` | ASCAT wind files written by `ascat_get.py` |
-| `data/jra3q` | JRA-3Q pressure files of JMA (`anl_surf125.YYYYMMDDHH`), downloaded by `jra3q_get.py` |
+| `data/jra3q` | JRA-3Q pressure files of JMA (`anl_surf125.YYYYMMDDHH`; from the archive with `.nc`), downloaded by `jra3q_get.py` |
 | `data/shoreline` | shoreline files; the one for Kara-Bogaz-Gol is included |
 | `data/IceSat-2` | ICESat-2 files read by `bathy_line.py` |
 | `results/pairs` | AMSR2/AMSR3 pair lists |
@@ -229,13 +237,13 @@ The interface can be used from this computer only. Tabs:
   no data are downloaded).
   "Draw the picture" makes one map for the time of the chosen pass, or for a
   time typed by hand inside the path (no list of passes needed), from files in
-  `data`: clouds (`himawari_get.py`, or `meteosat_get.py` where Himawari-9
-  does not see the centre; at most 30 minutes from the pass), pressure
+  `data`: clouds (`himawari_get.py`; where Himawari-9 does not see the
+  centre, `avhrr_get.py` or else `meteosat_get.py`; at most 30 minutes from the pass), pressure
   lines of ERA5 and of JMA, wind (`ascat_get.py`, at most 6 hours) and centres.
   Each layer can be hidden and shows its own time; missing data are named, with
   their size. Buttons download the missing Himawari-9 or Meteosat image, JMA pressure and ERA5
   maps, and the picture is then drawn again. The JMA lines need JRA-3Q files (`anl_surf125.YYYYMMDDHH`) in
-  `data/jra3q` and the library `eccodes` (`pip install eccodes`, optional).
+  `data/jra3q` and the library `eccodes` (`pip install eccodes`, optional; not needed for files ending in `.nc`).
   If there is ASCAT wind, a map of the wind speed follows: every 12.5 km cell in
   colour, with the centres at the time of the wind and the highest wind. ASCAT
   usually reads too low above about 25 m/s.
@@ -279,7 +287,7 @@ logins" removes them.
   VIIRS and ASCAT data. The user name and password are asked at run time and not
   stored, except by `ascat_get.py` if you tick the box for it (see "Remember keys and
   passwords" above). The login token is sent only to `https` hosts under `nasa.gov`.
-- **EUMETSAT** (https://user.eumetsat.int/) for Meteosat images. The consumer key and
+- **EUMETSAT** (https://user.eumetsat.int/) for Meteosat and AVHRR images. The consumer key and
   secret from https://api.eumetsat.int/api-key/ are asked at run time and not stored
   unless you tick the same box.
 - **Copernicus Climate Data Store** (https://cds.climate.copernicus.eu/) for
@@ -305,6 +313,7 @@ python jra3q_get.py --start 2026-11-28 --end 2026-11-30
 python jra3q_get.py --start 2026-11-29 --hours 12
 python himawari_get.py --time "2026-11-29 14:30" "2026-11-30 00:20" --strips 1 2
 python meteosat_get.py --time "2026-10-14 04:24" --box -58 8 48 70
+python avhrr_get.py --sat C --time "2026-11-11 11:29" --box 30 65 71 80
 python ascat_get.py --sat C --time "2026-11-29 22:13" "2026-11-29 23:53" --box 143 190 40 64
 python bathy_test.py --lat 41.3 --lon 53.6 --time "2025-09-18 23:11"
 python bathy_line.py --lang ru

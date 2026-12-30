@@ -1,0 +1,211 @@
+"""Download AVHRR infrared images of Metop-B and Metop-C, only one channel over an area.
+
+Source: EUMETSAT Data Store, "AVHRR Level 1B - Metop - Global". One file is one orbit (about
+410 MB), so EUMETSAT's Data Tailor first cuts out the channel at 10.8 um and the area and puts
+them on a grid of longitude and latitude; only this part (a few MB) is downloaded. Its use:
+clouds near the poles, also in the polar night, at the same minute as the ASCAT wind of the
+same satellite.
+
+--time is any minute of the pass over the area, for example the time of the ASCAT pass. The size
+is estimated before the order: above --max-mb nothing is ordered. Before the download the program
+asks, and shows the size if the server tells it; --yes answers for you. Nothing is downloaded twice.
+
+Needs a free EUMETSAT account; the key and the secret are the same as for meteosat_get.py.
+
+Example (from the project folder; times are UTC):
+  python avhrr_get.py --sat C --time "2026-11-11 11:29" --box 30 65 71 80
+
+--box W E S N in degrees; west is minus.
+Output: data/avhrr/Metop-<B or C>_<--time>Z_orbit<start of the orbit file>Z_IR_108_W.._E.._S.._N..
+_<grid>km.nc. A file that is already there is never replaced.
+Credit to show with the data: copyright (year) EUMETSAT.
+"""
+import argparse
+import datetime as dt
+import glob
+import json
+import math
+import os
+import re
+import sys
+
+import h5py
+import requests
+
+import paths
+from meteosat_get import API, TIMEOUT, Failed, agreed, answer, forget, free_name, login, open_file, utc_time, wait
+
+COLLECTION = "EO:EUM:DAT:METOP:AVHRRL1"
+SATELLITES = {"B": "M01", "C": "M03"}            # names in EUMETSAT's files
+ORBIT = re.compile(r"AVHR_xxx_1B_(M\d\d)_(\d{14})Z_(\d{14})Z_")
+NAME = re.compile(r"Metop-([BC])_\d{8}T\d{4}Z_orbit(\d{8}T\d{6})Z_IR_108"
+                  r"_W(-?\d+)_E(-?\d+)_S(-?\d+)_N(-?\d+)_([\d.]+)km(?:_\d+)?\.nc$")
+KM = 111.2                                       # one degree of latitude
+
+
+def find_orbit(sat, when):
+    """(name, start) of the orbit file that contains this time, or None. No login."""
+    for day in (when, when - dt.timedelta(days=1)):            # an orbit is listed under the day it starts
+        r = requests.get(f"{API}/data/browse/1.0.0/collections/{requests.utils.quote(COLLECTION, safe='')}"
+                         f"/dates/{day:%Y/%m/%d}/products", params={"format": "json"}, timeout=TIMEOUT)
+        if r.status_code == 404:                 # nothing on this day
+            continue
+        for product in answer(r, "search").json()["products"]:
+            m = ORBIT.match(product["id"])
+            if m and m[1] == SATELLITES[sat]:
+                start, end = (dt.datetime.strptime(t, "%Y%m%d%H%M%S").replace(tzinfo=when.tzinfo) for t in m.groups()[1:])
+                if start <= when < end:
+                    return product["id"], start
+    return None
+
+
+def saved(sat, start, box, km):
+    """Path of a saved file of this orbit that covers the box on such a grid or a finer one, or None.
+    The step is read from the file: the first files say 2km in their names but hold 5 km."""
+    for p in glob.glob(os.path.join(glob.escape(paths.folder("avhrr")), "Metop-*.nc")):
+        m = NAME.search(p)
+        if m and m[1] == sat and m[2] == f"{start:%Y%m%dT%H%M%S}":
+            w, e, s, n = map(int, m.groups()[2:6])
+            if w <= box[0] and e >= box[1] and s <= box[2] and n >= box[3] and real_km(p) <= 1.02 * km:
+                return p
+    return None
+
+
+def readable(path):
+    """True if this is a netCDF-4 file that opens and is not empty."""
+    try:
+        with h5py.File(path, "r") as f:
+            return len(f) > 0
+    except OSError:
+        return False
+
+
+def real_km(path):
+    """Step of the grid from south to north in the file, km; infinite if it cannot be read."""
+    try:
+        with h5py.File(path, "r") as f:
+            lat = f["lat"]
+            return abs(float(lat[-1]) - float(lat[0])) / (len(lat) - 1) * KM
+    except (OSError, KeyError, ValueError, IndexError, TypeError, ZeroDivisionError):
+        return math.inf
+
+
+def grid(km):
+    """Steps of the grid in degrees of longitude and latitude: the same, km wide from south to north.
+    From two different steps EUMETSAT makes their mean, so the pixels are narrower from west to east."""
+    return [round(km / KM, 4)] * 2
+
+
+def order(headers, name, box, km):
+    """Ask EUMETSAT to cut out the channel and the area. Returns the number of the order."""
+    west, east, south, north = box
+    chain = {"product": "AVHRRL1", "format": "netcdf4", "filter": {"bands": ["channel_4"]},
+             "roi": {"NSWE": [north, south, west, east]}, "projection": "geographic",
+             "resample_method": "near", "resample_resolution": grid(km)}
+    r = requests.post(f"{API}/epcs/customisations", headers=headers, timeout=TIMEOUT,
+                      params={"access_token": headers["Authorization"].split()[1]},
+                      files={"product_paths": f"{API}/data/download/1.0.0/collections/"
+                                              f"{requests.utils.quote(COLLECTION, safe='')}/products/{name}",
+                             "chain_config": json.dumps(chain)})
+    if r.status_code == 400:                     # say which names the server knows: a wrong one is refused here
+        for what in ("formats", "filters"):
+            known = requests.get(f"{API}/epcs/{what}", headers=headers, timeout=TIMEOUT, params={"product": "AVHRRL1"})
+            if known.ok:
+                print(f"  {what} EUMETSAT offers: " + ", ".join(str(k.get("id")) for k in known.json().get("data", [])))
+    return answer(r, "order").json()["data"][0]
+
+
+def download(headers, output, out, size, max_mb):
+    """Download to a .part file, then give it its real name."""
+    part, got = free_name(out + ".part"), 0
+    with open_file(headers, output) as r, open(part, "xb") as f:
+        for block in r.iter_content(1 << 16):
+            if got + len(block) > max_mb * 1e6:
+                raise Failed(f"stopped: larger than {max_mb:g} MB (--max-mb); the beginning is kept as {part}")
+            got += len(block)
+            f.write(block)
+    if size is not None and got != size:
+        raise Failed(f"the file is not complete; it is kept as {part}")
+    if not readable(part):
+        raise Failed(f"the file is not a readable netCDF-4 file; it is kept as {part}")
+    out = free_name(out)
+    os.rename(part, out)
+    print(f"Written: {out} ({got / 1e6:.2f} MB)")
+
+
+def get_image(headers, name, box, km, out, max_mb, yes):
+    job = order(headers, name, box, km)
+    print("  ordered; EUMETSAT cuts out one channel and the area (usually a few minutes)")
+    try:
+        done = wait(headers, job)
+        outputs = [o for o in done if o.lower().endswith((".nc", ".nc4"))]
+        if len(outputs) != 1:
+            raise Failed(f"EUMETSAT prepared {len(outputs)} netCDF files, not 1; nothing downloaded. "
+                         f"Prepared: {', '.join(map(os.path.basename, done)) or 'nothing'}")
+        with open_file(headers, outputs[0]) as r:              # only the size is read here
+            length = r.headers.get("Content-Length", "")
+            size = int(length) if length.isdigit() and "Content-Encoding" not in r.headers else None
+        if size is None:
+            print(f"To download: 1 file, size not told by the server (stops at {max_mb:g} MB)")
+        else:
+            print(f"To download: 1 file, {size / 1e6:.2f} MB")
+            if size > max_mb * 1e6:
+                raise Failed(f"not downloaded: larger than {max_mb:g} MB (--max-mb)")
+        if agreed(yes):
+            download(headers, outputs[0], out, size, max_mb)
+        else:
+            print("Not downloaded.")
+    finally:
+        forget(headers, job)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Download one infrared channel of AVHRR (Metop) over an area.")
+    ap.add_argument("--sat", choices=tuple(SATELLITES), required=True, help="Metop-B or Metop-C")
+    ap.add_argument("--time", type=utc_time, required=True, metavar='"YYYY-MM-DD HH:MM"',
+                    help="time of the pass over the area, UTC")
+    ap.add_argument("--box", nargs=4, type=float, required=True, metavar=("W", "E", "S", "N"))
+    ap.add_argument("--km", type=float, default=2, help="step of the grid from south to north, km (default 2; the camera sees about 1)")
+    ap.add_argument("--max-mb", type=float, default=10, help="stop if the file is larger (default 10)")
+    ap.add_argument("--yes", action="store_true", help="download without asking")
+    ap.add_argument("--dry-run", action="store_true", help="show the orbit file found and stop; no login")
+    a = ap.parse_args()
+    W, E, S, N = a.box
+    if not (-180 <= W < E <= 180 and -89 <= S < N <= 89):
+        ap.error("--box: W E S N, with W < E (-180 to 180) and S < N (-89 to 89)")
+    if not 1 <= a.km <= 20:
+        ap.error("--km: from 1 to 20")
+    if not 0 < a.max_mb < math.inf:
+        ap.error("--max-mb: more than 0")
+    box = [math.floor(W), math.ceil(E), math.floor(S), math.ceil(N)]
+
+    try:
+        found = find_orbit(a.sat, a.time)
+        if found is None:
+            sys.exit(f"No AVHRR file of Metop-{a.sat} contains {a.time:%Y-%m-%d %H:%M} UTC.")
+        name, start = found
+        print(f"{a.time:%Y-%m-%d %H:%M}  {name}")
+        there = saved(a.sat, start, box, a.km)
+        if there:
+            print(f"  {os.path.basename(there)}  already there, not downloaded again")
+            return
+        columns, rows = ((b - c) / d for b, c, d in zip((box[1], box[3]), (box[0], box[2]), grid(a.km)))
+        mb = columns * rows * 4 / 1e6                          # 4 bytes a pixel, not compressed
+        print(f"  grid of {a.km:g} km: about {columns:.0f} x {rows:.0f} pixels, about {mb:.1f} MB")
+        if a.dry_run:
+            return
+        if mb > a.max_mb:
+            raise Failed(f"nothing ordered: about {mb:.1f} MB is more than {a.max_mb:g} MB; "
+                         "take a smaller --box, a larger --km or a larger --max-mb")
+        file = (f"Metop-{a.sat}_{a.time:%Y%m%dT%H%M}Z_orbit{start:%Y%m%dT%H%M%S}Z_IR_108_"
+                "W{}_E{}_S{}_N{}".format(*box) + f"_{a.km:g}km.nc")
+        get_image(login(), name, box, a.km, paths.new(file, "avhrr"), a.max_mb, a.yes)
+    except (Failed, OSError, KeyError, ValueError) as e:       # requests' errors are OSErrors
+        sys.exit(f"AVHRR download failed: {e}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("Stopped.")

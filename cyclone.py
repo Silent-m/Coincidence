@@ -119,13 +119,13 @@ class Pressure:
 
 
 class JmaPressure:
-    """The same for the files anl_surf125.YYYYMMDDHH of JMA (JRA-3Q), every 6 hours."""
+    """The same for the files anl_surf125.YYYYMMDDHH (or .nc) of JMA (JRA-3Q), every 6 hours."""
 
     def __init__(self, names):
         self.hours, self.bad, self.kept = {}, [], {}
         for name in names:
             try:
-                when = dt.datetime.strptime(os.path.basename(name), "anl_surf125.%Y%m%d%H")
+                when = dt.datetime.strptime(os.path.basename(name).removesuffix(".nc"), "anl_surf125.%Y%m%d%H")
             except ValueError:                    # the fine grid, or an unfinished file
                 continue
             self.hours[int(when.replace(tzinfo=dt.timezone.utc).timestamp())] = name

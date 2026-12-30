@@ -115,7 +115,8 @@ def saved(sat, start, box, km):
         m = NAME.search(p)
         if m and m[1] == sat and m[2] == f"{start:%Y%m%dT%H%M%S}":
             w, e, s, n = map(int, m.groups()[2:6])
-            if w <= box[0] and e >= box[1] and s <= box[2] and n >= box[3] and real_km(p) <= 1.02 * km:
+            if w <= box[0] and e >= box[1] and s <= box[2] and n >= box[3] and real_km(p) <= 1.02 * km \
+                    and has_data(p):
                 return p
     return None
 
@@ -126,6 +127,17 @@ def readable(path):
         with h5py.File(path, "r") as f:
             return len(f) > 0
     except OSError:
+        return False
+
+
+def has_data(path):
+    """True if at least one pixel of the image has a value. No data is a large negative number, as in
+    cyclone_map.read_avhrr(). Empty parts are normal: the area can reach over the edge of the pass."""
+    try:
+        with h5py.File(path, "r") as f:
+            rad = f["channel_4"][()]
+            return bool(np.any(np.isfinite(rad) & (rad > 0)))
+    except (OSError, KeyError, ValueError, TypeError):
         return False
 
 
@@ -177,6 +189,8 @@ def download(headers, output, out, size, max_mb):
         raise Failed(f"the file is not complete; it is kept as {part}")
     if not readable(part):
         raise Failed(f"the file is not a readable netCDF-4 file; it is kept as {part}")
+    if not has_data(part):
+        raise Failed(f"the image is empty (no pixel with a value can be read); it is kept as {part}")
     out = free_name(out)
     os.rename(part, out)
     print(f"Written: {out} ({got / 1e6:.2f} MB)")

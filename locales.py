@@ -161,6 +161,8 @@ _T = {
                    "and this path are remembered on this computer (data/download_login.json)."),
   "get_out":      lambda p: f"Files are written to `{p}`.",
   "get_bad_area": "Check the area: West < East, South < North, radius 1–2000 km.",
+  "get_no_box":   ("This circle crosses the 180° meridian or a pole. The program cannot search there: "
+                   "choose a smaller radius or another centre."),
   "get_bad_dates": "The last day must not be before the first day.",
   "red_field":    "Correct the red field first: “{}”.",
   "get_search":   "🔍 Search passes",
@@ -718,6 +720,8 @@ _T = {
   "get_out":      lambda p: f"Файлы сохраняются в папку `{p}`.",
   "get_bad_area": ("Проверьте границы района: западная должна быть меньше восточной, южная — меньше "
                    "северной, радиус — от 1 до 2000 км."),
+  "get_no_box":   ("Этот круг пересекает меридиан 180° или захватывает полюс. Искать в таком районе программа "
+                   "не умеет: уменьшите радиус или выберите другой центр."),
   "get_bad_dates": "Последний день не может быть раньше первого.",
   "red_field":    "Сначала исправьте поле, выделенное красным: «{}».",
   "get_search":   "🔍 Найти пролёты",

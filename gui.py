@@ -374,10 +374,14 @@ def area_inputs(prefix):
             cy.number_input(L["get_lat"], key=f"{prefix}_lat", **{**LAT, "min_value": -85.0, "max_value": 85.0}),
             cr.number_input(L["get_radius"], 1.0, 2000.0, step=5.0, format="%.0f", key=f"{prefix}_r")]}
     try:
-        return amsr3_get.Area(**args)
+        area = amsr3_get.Area(**args)
     except ValueError:
         st.error(L["get_bad_area"])
         return None
+    if not area.one_box():
+        st.error(L["get_no_box"])
+        return None
+    return area
 
 
 def _job_stop(job):
@@ -1643,7 +1647,12 @@ def _download_radius(p):
     """Radius (km) of the circle for the Download tab: cyclone.AROUND_KM, or less so that it
     does not cross the 180 meridian, which that tab cannot do."""
     room = (180 - abs(p["lon"]) - 2 * amsr3_get.MARGIN) * amsr3_get.KM * math.cos(math.radians(p["lat"]))
-    return float(min(cyclone.AROUND_KM, room // 10 * 10))
+    r = float(min(cyclone.AROUND_KM, room // 10 * 10))
+    if abs(p["lat"]) > 85:                       # no circle is possible there
+        return 0.0
+    while r >= 100 and not amsr3_get.Area(circle=(p["lon"], p["lat"], r)).one_box():
+        r -= 10
+    return r
 
 
 def _to_download(p):

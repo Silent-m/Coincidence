@@ -22,6 +22,9 @@ What changed for users, newest first.
 
 ### Fixed
 - Exit: the program now always stops. Before, it could go on running unseen after the browser tab had closed, and the next start then showed the old copy.
+- Searches in a circle: the box sent to the catalogue now has the exact size of the circle. It was slightly too small (0.2 km for 150 km around Kara-Bogaz-Gol, 70 km for 1000 km around 75° N), so a pass touching only the edge could be missed. A circle that crosses the 180° meridian or a pole is refused with a message.
+- Downloads: if the files of a pass cannot all be given their final names, none of them stays, and the next try downloads the pass again. Before, the pass could count as downloaded without its text files.
+- Cyclone tab: a cancelled search for passes stops before its next request to the catalogue.
 
 ### Changed
 - All tabs: the fields take only values that make sense. Latitude and longitude have at most 2 digits after the point and stay on the globe; the radius is 1-2000 km, the time gap at most 1440 minutes, and dates end today (UTC). A digit too many is not taken.

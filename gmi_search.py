@@ -89,16 +89,17 @@ def cut_outline(ring, widen=0.0):
     return [[a, c, d, b] for (a, b), (c, d) in zip(pairs, pairs[1:])]
 
 
-def jaxa_files(area, d0, d1):
+def jaxa_files(area, d0, d1, check=lambda: None):
     """GMI L1B orbit files in JAXA's catalogue, newest version of each orbit:
-    [(begin, end, name, version, size in MB, small areas)]; and the number skipped."""
+    [(begin, end, name, version, size in MB, small areas)]; and the number skipped.
+    check: see coincidence.get_json."""
     start = datetime(d0.year, d0.month, d0.day, tzinfo=timezone.utc)
     end = datetime(d1.year, d1.month, d1.day, tzinfo=timezone.utc) + timedelta(days=1)
     W, E, S, N = area.bbox
     feats, best, skipped = [], {}, 0
     for t0, t1 in coincidence.month_chunks(start, end):
         feats += coincidence.get_records(JAXA_L1B, "%.3f,%.3f,%.3f,%.3f" % (W, S, E, N),
-                                         t0 - MARGIN, t1 + MARGIN)
+                                         t0 - MARGIN, t1 + MARGIN, check)
         print(f"  GMI {t0:%Y-%m}: {len(feats)} granules so far", flush=True)
     for f in feats:
         p = f.get("properties") or {}
@@ -228,6 +229,8 @@ def main():
         ap.error("no GMI L1C found in JAXA's catalogue: add --source nasa")
     try:
         area = Area(circle=args.circle) if args.circle else Area(box=args.box)
+        if not area.one_box():
+            raise ValueError(coincidence.NO_BOX)
     except ValueError as e:
         ap.error(str(e))
 

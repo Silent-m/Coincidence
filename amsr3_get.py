@@ -1037,7 +1037,8 @@ def read_pass(sftp, inst, p, area, chans, min_cover, max_mb):
 
 def write_pass(r, p, area, out_dir, inst):
     """Write the .nc and the .txt files of one pass. Each file is written under a
-    .part name and gets its real name only when complete; never overwrites."""
+    .part name and gets its real name only when all are complete; never overwrites. The .nc
+    comes last: it marks the pass as downloaded. If a name cannot be given, all go away again."""
     rows, cols, data, cover, times = r["rows"], r["cols"], r["data"], r["cover"], r["times"]
     # keep only the scans and pixels with a pixel inside the area
     keep_r, keep_c = np.zeros(rows.stop - rows.start, bool), np.zeros(cols.stop - cols.start, bool)
@@ -1055,7 +1056,7 @@ def write_pass(r, p, area, out_dir, inst):
     when = r["when"] or p["t"]
     endings = [".nc"] + [f"_{k}.txt" for k in data]
     stem = free_stem(os.path.join(out_dir, f"{inst['name'].lower()}_{when:%Y%m%d_%H%M}_{p['dir']}"), endings)
-    parts = []
+    parts, named = [], []
     try:
         part = stem + ".nc.part"
         parts.append(part)
@@ -1111,16 +1112,15 @@ def write_pass(r, p, area, out_dir, inst):
                     t = times[i].strftime("%Y-%m-%dT%H:%M:%S") if times[i] else "nan"
                     fh.write(f"{scans[i]:5d} {pix[j]:4d} {t} {la[i, j]:9.4f} {lo[i, j]:9.4f} "
                              f"{vv[i, j]:7.2f}" + ("" if hh is None else f" {hh[i, j]:7.2f}") + "\n")
-        done = []
-        for part in parts:                            # all complete: give the real names
+        for part in parts[1:] + parts[:1]:            # all complete: give the real names
             final = part[:-len(".part")]
             if os.path.exists(final):
                 raise FileExistsError(final)
             os.rename(part, final)
-            done.append(final)
-        return done
+            named.append(final)
+        return named[-1:] + named[:-1]                # the .nc first
     except Exception as e:
-        for part in parts:                            # only this run's unfinished files
+        for part in parts + named:                    # only files of this run
             try:
                 os.remove(part)
             except OSError:
@@ -1291,6 +1291,8 @@ def main():
         sys.exit("--tries must be 1 or more, --wait 0 or more, --max-mb above 0")
     try:
         area = Area(circle=a.circle) if a.circle else Area(box=a.box or KBG_BOX)
+        if not area.one_box():
+            raise ValueError(coincidence.NO_BOX)
     except ValueError as e:
         sys.exit(str(e))
     day = lambda s: datetime.strptime(s, "%Y-%m-%d").replace(tzinfo=timezone.utc)

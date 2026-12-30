@@ -78,7 +78,11 @@ class _SameHost(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_SameHost)
 
 
-def get_json(path, params=None, tries=4):
+NO_BOX = "this circle crosses the 180 meridian or a pole: choose a smaller radius or another centre"
+
+
+def get_json(path, params=None, tries=4, check=lambda: None):
+    """check: called before each request; it can stop the search by raising an exception."""
     global RECEIVED
     url = BASE + path
     if params:
@@ -86,6 +90,7 @@ def get_json(path, params=None, tries=4):
     req = urllib.request.Request(url, headers={"User-Agent": "coincidence/1.0",
                                                "Accept-Encoding": "gzip"})   # less traffic
     for attempt in range(1, tries + 1):
+        check()
         try:
             with _opener.open(req, timeout=120) as resp:
                 raw = resp.read(MAX_REPLY + 1)
@@ -113,8 +118,11 @@ class Area:
             if not (-180 <= lon <= 180 and -85 <= lat <= 85 and 0 < r <= 2000):
                 raise ValueError("circle: lon -180..180, lat -85..85, radius 1-2000 km")
             self.circle = (lon, lat, r)
-            dlat = r / KM
-            dlon = r / (KM * math.cos(math.radians(lat)))
+            dlat = math.degrees(r / R_EARTH)
+            if abs(lat) + dlat < 90:             # the exact edges of the circle on the sphere
+                dlon = math.degrees(math.asin(math.sin(r / R_EARTH) / math.cos(math.radians(lat))))
+            else:                                # over a pole: no exact edges, only for the small maps
+                dlon = r / (KM * math.cos(math.radians(lat)))
             self.bbox = (lon - dlon, lon + dlon, lat - dlat, lat + dlat)
             self.centre = (lon, lat)
         else:
@@ -124,6 +132,11 @@ class Area:
             self.circle = None
             self.bbox = (W, E, S, N)
             self.centre = ((W + E) / 2, (S + N) / 2)
+
+    def one_box(self):
+        """True if the catalogues can be asked with one box: not across the 180 meridian or a pole."""
+        W, E, S, N = self.bbox
+        return self.circle is None or (-180 <= W and E <= 180 and -90 < S and N < 90)
 
     def contains(self, lon, lat):
         """True if one point (degrees) lies in the area."""
@@ -349,9 +362,9 @@ def month_chunks(start, end):
         t = min(nxt, end)
 
 
-def get_records(dataset_id, bbox, t0, t1):
+def get_records(dataset_id, bbox, t0, t1, check=lambda: None):
     """All catalogue records of a dataset in one period. Stops (SystemExit) if the
-    catalogue fails, its reply makes no sense or records are missing."""
+    catalogue fails, its reply makes no sense or records are missing. check: see get_json."""
     feats, index, total = [], 1, 0
     for _ in range(MAX_PAGES):
         page = get_json("/csw", {
@@ -360,7 +373,7 @@ def get_records(dataset_id, bbox, t0, t1):
             "datasetId": dataset_id, "bbox": bbox,
             "startTime": t0.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "endTime": t1.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "count": 100, "startIndex": index})
+            "count": 100, "startIndex": index}, check=check)
         try:
             got = page.get("features") or []
             count = (page.get("properties") or {}).get("numberOfRecordsMatched")
@@ -381,14 +394,14 @@ def get_records(dataset_id, bbox, t0, t1):
     sys.exit(f"G-Portal catalogue: more than {MAX_PAGES} pages for one month - stopped")
 
 
-def search(dataset_id, box, start, end, label, margin=timedelta(0)):
+def search(dataset_id, box, start, end, label, margin=timedelta(0), check=lambda: None):
     """All granules of a dataset whose footprint touches the box (W, E, S, N).
-    margin: time asked in addition before and after."""
+    margin: time asked in addition before and after. check: see get_json."""
     W, E, S, N = box
     bbox = "%.3f,%.3f,%.3f,%.3f" % (W, S, E, N)
     feats = []
     for t0, t1 in month_chunks(start, end):
-        feats += get_records(dataset_id, bbox, t0 - margin, t1 + margin)
+        feats += get_records(dataset_id, bbox, t0 - margin, t1 + margin, check)
         print(f"  {label} {t0:%Y-%m}: {len(feats)} granules so far", flush=True)
     return feats
 
@@ -565,6 +578,8 @@ def main():
         else:
             h = args.half_box
             area = Area(box=(args.lon - h, args.lon + h, args.lat - h, args.lat + h))
+        if not area.one_box():
+            raise ValueError(NO_BOX)
     except ValueError as e:
         ap.error(str(e))
 

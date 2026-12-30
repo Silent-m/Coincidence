@@ -1,4 +1,5 @@
-"""Download ERA5 pressure, wind, water vapour, cloud water, precipitation or temperatures over an area.
+"""Download ERA5 pressure, wind, water vapour and its transport, cloud water, precipitation or
+temperatures over an area.
 
 Source: Copernicus Climate Data Store, "ERA5 hourly data on single levels" and, for t500, "on
 pressure levels" (0.25 degrees, hourly, about 5 days late). Copernicus cuts the area and
@@ -21,12 +22,14 @@ Example (from the project folder):
   python era5_get.py --vars rain --box 135 185 30 65 --start 2026-11-28 --end 2026-11-30
   python era5_get.py --vars seatemp --hours 0 6 12 18 --box 140 165 46 62 --start 2026-12-13
   python era5_get.py --vars t500 --hours 0 6 12 18 --box 140 165 46 62 --start 2026-12-13
+  python era5_get.py --vars transport --hours 0 6 12 18 --box -90 20 20 72 --start 2026-10-12 --end 2026-10-14
 
 --vars: pressure wind (default), vapour (total column water vapour, kg/m2), cloud (total column
 cloud liquid water, kg/m2), rain (rain and snow of the hour BEFORE the given time, in metres).
 rain needs its own order: mixed with the others, Copernicus sends a zip instead of one file.
 seatemp (sea surface temperature, K, empty over land), t500 (air temperature at 500 hPa, K; its
-own order too, because it is in another ERA5 dataset).
+own order too, because it is in another ERA5 dataset), transport (water vapour transport of the
+whole air column, eastward and northward, kg/(m s); it shows atmospheric rivers).
 --box W E S N in degrees; across the 180 meridian write E above 180 (185 = 175 W).
 Output: data/era5/era5_<first day>_<last day>.nc for pressure and wind, otherwise
 era5_<variables>_<first day>_<last day>.nc; _2, _3 ... are added if the name exists.
@@ -50,9 +53,12 @@ VARIABLES = {"pressure": ["mean_sea_level_pressure"],
              "cloud": ["total_column_cloud_liquid_water"],
              "rain": ["total_precipitation"],
              "seatemp": ["sea_surface_temperature"],
-             "t500": ["temperature"]}
+             "t500": ["temperature"],
+             "transport": ["vertical_integral_of_eastward_water_vapour_flux",
+                           "vertical_integral_of_northward_water_vapour_flux"]}
 SHORT = {"pressure": ["msl"], "wind": ["u10", "v10"], "vapour": ["tcwv"], "cloud": ["tclw"],
-         "rain": ["tp"], "seatemp": ["sst"], "t500": ["t"]}       # names in the files
+         "rain": ["tp"], "seatemp": ["sst"], "t500": ["t"],
+         "transport": ["viwve", "viwvn"]}        # names in the files
 STEP = 0.25                                      # grid, degrees
 
 

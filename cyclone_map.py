@@ -22,6 +22,9 @@ Four small maps, same area and centres, from ERA5 (data/era5, a model, not a mea
   vapour, cloud   total water vapour and cloud liquid water at the full hour nearest to the pass
   rain            rain and snow of the hour with the pass
   rain24          rain and snow of the 24 hours up to the last full hour before the pass
+
+Water vapour transport: a wide map of the whole ERA5 file (data/era5, --vars transport), for one hour
+of that file, with the path of the cyclone. It does not decide whether a band is an atmospheric river.
 """
 
 import bz2
@@ -59,6 +62,10 @@ SMALL = {"vapour": ("tcwv", 1, "YlGnBu", (0, 2, 4, 6, 8, 10, 15, 20, 25, 30, 40,
          "cloud": ("tclw", 1, "BuPu", (0.05, 0.1, 0.2, 0.3, 0.4, 0.6, 0.8, 1)),
          "rain": ("tp", 0.001, "GnBu", (0.1, 0.25, 0.5, 1, 2, 4, 8, 15)),
          "rain24": ("tp", 0.001, "GnBu", (1, 2, 5, 10, 20, 30, 50, 75, 100))}
+# water vapour transport, kg/(m s): the first step is the usual lower limit of an atmospheric river
+TRANSPORT_STEPS = (250, 300, 400, 500, 600, 800, 1000, 1250, 1500)
+TRANSPORT_KM = 1000            # the highest transport is looked for this far from the centre
+TRANSPORT_DAYS = 5             # hours up to this many days before and after the path are offered
 BROKEN = (OSError, EOFError, KeyError, ValueError, IndexError, TypeError, struct.error)
 # Himawari full image, 2 km: satellite longitude, scale and offset of columns and lines, km
 GRID = {"sub": 140.7, "cf": 20466275, "lf": 20466275, "co": 2750.5, "lo": 2750.5,
@@ -641,6 +648,149 @@ def draw_wind(pic, T):
     fig.legend(handles=marks, loc="outside lower left", ncols=1, frameon=False, fontsize=10)
     ax.annotate(f"ASCAT: © {cyclone.utc(d['t']).year} EUMETSAT", (1, 0), (0, -22), ha="right", va="top",
                 xycoords="axes fraction", textcoords="offset points", fontsize=7.5, color="0.35")
+    return fig
+
+
+# ─── water vapour transport ───────────────────────────────────────────────────
+def _transport_file(data, path, t):
+    """The largest file that has both parts of the transport at the hour t and covers the centre
+    (outside the hours of the path: its first or last place): file, lats, lons, number of the hour; or None."""
+    here, found = cyclone.at(path, t), []
+    for f, lats, lons, i in data.hours.get(t, ()):
+        if ("viwvn" in f and lats.min() <= here["lat"] <= lats.max()
+                and (here["lon"] - lons[0]) % 360 <= lons[-1] - lons[0]):
+            found.append((f, lats, lons, i))
+    return max(found, key=lambda g: len(g[1]) * len(g[2]), default=None)
+
+
+def transport_hours(path, names):
+    """The hours (s) for which the ERA5 files `names` have the transport, near the time of the path."""
+    more = TRANSPORT_DAYS * 24 * cyclone.HOUR
+    first, last = path["rows"][0]["t"] - more, path["rows"][-1]["t"] + more
+    with cyclone.Pressure(names, "viwve", 1) as data:
+        return [t for t in sorted(data.hours) if first <= t <= last and _transport_file(data, path, t)]
+
+
+def read_transport(path, t, names):
+    """The transport at the full hour t (s). Returns {"t", "mid", "lons", "lats", "u", "v", "speed", "track",
+    "here", "top"}; here and top (the highest value near the centre) are None outside the hours of the path."""
+    with cyclone.Pressure(names, "viwve", 1) as data:
+        found = _transport_file(data, path, t)
+        if found is None:
+            raise Missing("none")
+        f, lats, lons, i = found
+        u, v = f["viwve"][i].astype(float), f["viwvn"][i].astype(float)
+    rows = path["rows"]
+    here = cyclone.at(path, t) if rows[0]["t"] <= t <= rows[-1]["t"] else None
+    wide = lons[-1] - lons[0] > 180                            # nearly the whole globe: around the cyclone
+    mid = (cyclone.at(path, t)["lon"] if wide else (lons[0] + lons[-1]) / 2), (lats.min() + lats.max()) / 2
+    speed, top = np.hypot(u, v), None
+    if here:
+        km = cyclone.distance(here["lat"], here["lon"], *np.meshgrid(lats, lons, indexing="ij"))
+        near = np.where(km <= TRANSPORT_KM, speed, np.nan)
+        if np.isfinite(near).any():
+            a, b = np.unravel_index(np.nanargmax(near), near.shape)
+            turn = np.radians(np.arange(0, 360, 10))           # is the whole circle inside the file?
+            lon, lat = unflat(TRANSPORT_KM * np.cos(turn), TRANSPORT_KM * np.sin(turn), (here["lon"], here["lat"]))
+            whole = ((lat >= lats.min()) & (lat <= lats.max()) & ((lon - lons[0]) % 360 <= lons[-1] - lons[0])).all()
+            top = {"value": speed[a, b], "lat": lats[a], "lon": (lons[b] + 180) % 360 - 180, "km": km[a, b],
+                   "whole": bool(whole)}
+    return {"t": t, "mid": mid, "lons": lons, "lats": lats, "u": u, "v": v, "speed": speed,
+            "track": [(r["lon"], r["lat"]) for r in rows], "ends": (rows[0]["t"], rows[-1]["t"]),
+            "here": here, "top": top}
+
+
+def _wide_lines(ax, mid, box):
+    """Degree lines with their numbers on a wide map: every 10 degrees north, every 20 degrees east."""
+    x0, x1, y0, y1 = box
+    for d in range(-80, 81, 10):
+        x, y = pass_preview.flat(np.linspace(mid[0] - 90, mid[0] + 90, 721), np.full(721, float(d)), mid)
+        ax.plot(x, y, color="0.8", lw=0.7, zorder=1)
+        k = np.argmin(abs(x - x0))
+        if y0 < y[k] < y1:
+            ax.annotate(f"{abs(d)}°{'N' if d > 0 else 'S' if d else ''}", (0, y[k]), (-4, 0), ha="right",
+                        va="center", xycoords=("axes fraction", "data"), textcoords="offset points")
+    for d in range(int(mid[0] // 20) * 20 - 80, int(mid[0] // 20) * 20 + 101, 20):
+        x, y = pass_preview.flat(np.full(641, float(d)), np.linspace(-80, 80, 641), mid)
+        ax.plot(x, y, color="0.8", lw=0.7, zorder=1)
+        k, e = np.argmin(abs(y - y0)), (d + 180) % 360 - 180
+        if x0 < x[k] < x1:
+            ax.annotate(f"{abs(e)}°{'E' if 0 < e else 'W' if -180 < e < 0 else ''}", (x[k], 0), (0, -4),
+                        ha="center", va="top", xycoords=("data", "axes fraction"), textcoords="offset points")
+
+
+def draw_transport(d, T):
+    """Wide map of the water vapour transport d (from read_transport), with the shoreline and the path
+    of the cyclone. T: the texts (ct_*, cm_* and cy_* keys). Returns the figure."""
+    mid, lons, lats = d["mid"], d["lons"], d["lats"]
+    x, y = pass_preview.flat(*np.meshgrid(lons, lats), mid)
+    seen = np.hypot(x, y) < 8000                               # farther away the flat map is too distorted
+    box = x[seen].min(), x[seen].max(), y[seen].min(), y[seen].max()
+    wide, high = box[1] - box[0], box[3] - box[2]
+    glow = [patheffects.withStroke(linewidth=2.2, foreground="white")]
+    fig = Figure(figsize=(11, min(max(9.2 * high / wide, 4), 11) + 2.3), layout="constrained")
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot()
+    ax.set_title(T["ct_title"](cyclone.utc(d["t"])), loc="left")
+    ax.set(xlim=box[:2], ylim=box[2:], aspect="equal", xticks=[], yticks=[], facecolor="0.85")     # grey: no data
+    cmap = matplotlib.colormaps["YlGnBu"].copy()
+    cmap.set_under("white")
+    im = ax.pcolormesh(x, y, np.ma.masked_where(~seen | ~np.isfinite(d["speed"]), d["speed"]), shading="nearest",
+                       zorder=0, cmap=cmap, norm=BoundaryNorm(TRANSPORT_STEPS, cmap.N, extend="both"))
+    fig.colorbar(im, ax=ax, orientation="horizontal", shrink=0.7, pad=0.03, aspect=35, ticks=TRANSPORT_STEPS,
+                 format="%g", label=T["ct_unit"])
+    _wide_lines(ax, mid, box)
+    with np.load(pass_preview.SHORELINE) as f:
+        slon, slat = f["lon"].astype(float), f["lat"].astype(float)
+    slon[slon == -32768] = np.nan
+    sx, sy = pass_preview.flat(slon / 100, slat / 100, mid)
+    sx[np.hypot(sx, sy) > 12000] = np.nan                      # the other side of the globe
+    ax.plot(sx, sy, color=COLOUR["shore"], lw=0.9, zorder=2)
+
+    # arrows, all of the same length, only where there is colour
+    step = wide / 42
+    gx, gy = np.meshgrid(np.arange(box[0] + step / 2, box[1], step), np.arange(box[2] + step / 2, box[3], step))
+    lon, lat = unflat(gx.ravel(), gy.ravel(), mid)
+    j = np.rint((lon - lons[0]) % 360 / (lons[1] - lons[0])).astype(int)
+    i = np.rint((lat - lats[0]) / (lats[1] - lats[0])).astype(int)
+    ok = (i >= 0) & (i < len(lats)) & (j < len(lons))
+    i, j = i[ok], j[ok]
+    strong = (d["speed"][i, j] >= TRANSPORT_STEPS[0]) & seen[i, j]
+    i, j = i[strong], j[strong]
+    lon, lat, u, v = lons[j], lats[i], d["u"][i, j], d["v"][i, j]
+    px, py = pass_preview.flat(lon, lat, mid)
+    s = 0.1 / d["speed"][i, j]                                 # a tenth of a degree along the transport
+    qx, qy = pass_preview.flat(lon + s * u / np.cos(np.radians(lat)), lat + s * v, mid)
+    long = np.maximum(np.hypot(qx - px, qy - py), 1e-9)
+    ax.quiver(px, py, (qx - px) / long, (qy - py) / long, angles="xy", scale_units="xy", scale=1 / (0.8 * step),
+              pivot="mid", width=0.0016, headwidth=4.5, headlength=5, color="0.15", zorder=3)
+
+    track = np.array(d["track"], float)
+    tx, ty = pass_preview.flat(track[:, 0], track[:, 1], mid)
+    ax.plot(tx, ty, "-", color="black", lw=2.2, zorder=5,
+            path_effects=[patheffects.withStroke(linewidth=4.4, foreground="white")])
+    marks = [Line2D([], [], color="black", lw=2.2, label=T["ct_path"](*(cyclone.utc(t) for t in d["ends"])))]
+    if d["here"]:
+        style = dict(marker="o", mfc=COLOUR["centre"], mec="black", mew=1.4, ls="")
+        ax.plot(*pass_preview.flat(d["here"]["lon"], d["here"]["lat"], mid), ms=11, zorder=7, **style)
+        marks.append(Line2D([], [], ms=9, label=T["ct_centre"](d["here"]["hpa"]), **style))
+    else:
+        marks.append(Line2D([], [], ls="", label=T["ct_no_centre"]))
+    if d["top"]:
+        style = dict(marker="^", mfc="white", mec="#C62828", mew=2, ls="")
+        top = d["top"]
+        ax.plot(*pass_preview.flat(top["lon"], top["lat"], mid), ms=10, zorder=8, **style)
+        marks.append(Line2D([], [], ms=9, label=T["ct_top"](top["value"], top["lat"], top["lon"], top["km"],
+                                                            TRANSPORT_KM, top["whole"]), **style))
+    marks.append(Line2D([], [], color=COLOUR["shore"], lw=1.5, label=T["cy_shore"]))
+    # length of 1000 km, to judge the length and the width of a band
+    bx, by = box[0] + 0.03 * wide, box[2] + 0.05 * high
+    ax.plot([bx, bx + 1000], [by, by], "|-", color="black", lw=2, ms=9, mew=2, zorder=9,
+            path_effects=[patheffects.withStroke(linewidth=5, foreground="white")])
+    ax.annotate(T["ct_scale"], (bx + 500, by), (0, 5), textcoords="offset points", ha="center", va="bottom",
+                fontsize=9, zorder=9, path_effects=glow)
+    fig.legend(handles=marks, loc="outside lower left", ncols=1, frameon=False, fontsize=10)
+    fig.text(0.995, 0.005, "ERA5: Copernicus, ECMWF", ha="right", va="bottom", fontsize=7.5, color="0.35")
     return fig
 
 

@@ -400,6 +400,23 @@ _T = {
   "cg_no_jma":    "No JMA points: data\\jra3q has no JMA pressure of this low for these hours.",
   "cg_library":   "No JMA points: the Python library eccodes is missing or does not start.",
   "cg_saved":     lambda name: f"Saved as `{name}`.",
+  "ct_head":      "Water vapour transport (ERA5)",
+  "ct_hour":      "Hour (UTC)",
+  "ct_title":     lambda t: f"Water vapour transport, whole air column, {t:%d.%m.%Y %H:%M} UTC",
+  "ct_unit":      "Water vapour transport, kg/(m·s); white: below 250",
+  "ct_path":      lambda a, b: f"Path of the cyclone, {a:%d.%m %H:%M} – {b:%d.%m %H:%M} UTC",
+  "ct_centre":    lambda hpa: f"Centre at this hour, {hpa:.0f} hPa",
+  "ct_no_centre": "No centre is marked: this hour is outside the path",
+  "ct_top":       lambda v, lat, lon, km, r, whole: (
+      f"Highest transport within {r} km of the centre: {v:.0f} kg/(m·s) at {abs(lat):.1f}° {'N' if lat >= 0 else 'S'}, "
+      f"{abs(lon):.1f}° {'E' if lon >= 0 else 'W'}, {km:.0f} km from it"
+      + ("" if whole else " (a part of this circle has no data)")),
+  "ct_scale":     "1000 km",
+  "ct_note":      ("ERA5 is a model, not a measurement. Colour begins at 250 kg/(m·s), the usual lower limit for an "
+                   "atmospheric river; such a river is also at least 2000 km long and less than 1000 km wide. The "
+                   "program does not decide this: compare the band with the 1000 km line. That line is exact in the middle of "
+                   "the map; near the edges distances look up to about 10-20 % longer. Arrows show only the direction."),
+  "ct_bad":       "The water vapour transport could not be read or drawn.",
   "cy_accept":    "✔ Accept this path",
   "cy_accept_help": ("Check the path. If it is right, accept it: then you can search for the satellite "
                      "passes. If not, change the place or time and click \"Follow\" again. An accepted "
@@ -981,6 +998,24 @@ _T = {
   "cg_no_jma":    "Точек JMA нет: в папке data\\jra3q нет данных JMA о давлении в этом циклоне за эти часы.",
   "cg_library":   "Точек JMA нет: библиотека Python eccodes не установлена или не запускается.",
   "cg_saved":     lambda name: f"График сохранён в файл `{name}`.",
+  "ct_head":      "Перенос водяного пара (ERA5)",
+  "ct_hour":      "Срок (UTC)",
+  "ct_title":     lambda t: f"Перенос водяного пара во всём столбе атмосферы, {t:%d.%m.%Y %H:%M} UTC",
+  "ct_unit":      "Перенос водяного пара, кг/(м·с); белый цвет — меньше 250",
+  "ct_path":      lambda a, b: f"Траектория циклона, {a:%d.%m %H:%M} – {b:%d.%m %H:%M} UTC",
+  "ct_centre":    lambda hpa: f"Центр циклона в этот срок, {hpa:.0f} гПа",
+  "ct_no_centre": "Центр не отмечен: этот срок не входит в траекторию",
+  "ct_top":       lambda v, lat, lon, km, r, whole: (
+      "Наибольший перенос в радиусе {} км от центра: {:.0f} кг/(м·с), {}° {}. ш., {}° {}. д., {:.0f} км от центра".format(
+          r, v, f"{abs(lat):.1f}".replace(".", ","), "с" if lat >= 0 else "ю",
+          f"{abs(lon):.1f}".replace(".", ","), "в" if lon >= 0 else "з", km)
+      + ("" if whole else " (для части этого круга данных нет)")),
+  "ct_scale":     "1000 км",
+  "ct_note":      ("ERA5 — это расчёт по модели, а не измерения. Цветом показан перенос от 250 кг/(м·с): это обычный "
+                   "нижний порог для атмосферной реки. Кроме того, длина такой реки не меньше 2000 км, а ширина меньше "
+                   "1000 км. Программа сама этого не определяет: сравните полосу с отрезком 1000 км. Он точен в середине карты, "
+                   "а у краёв расстояния выглядят больше, примерно до 10–20 %. Стрелки показывают только направление."),
+  "ct_bad":       "Не удалось прочитать данные о переносе водяного пара или построить карту.",
   "cy_accept":    "✔ Принять траекторию",
   "cy_accept_help": ("Проверьте траекторию. Если она верна, примите её: после этого можно будет искать "
                      "пролёты спутников. Если нет, измените место или время и постройте траекторию заново. "

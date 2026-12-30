@@ -1474,6 +1474,53 @@ def _pressure_graph(cy):
             _show_stop("write", f"{type(e).__name__}: {e}")
 
 
+def _transport_map(cy):
+    """Wide map of the water vapour transport for one hour of the ERA5 files, with its own button to save it.
+    Nothing is shown if no file has the transport near this path."""
+    path = cy["path"]
+    names = tuple(os.path.join(HERE, n) for n in files("era5_*.nc", "era5"))
+    if cy.get("ct_names") != names:              # read again only when files have come or gone
+        cy["ct_names"] = names
+        cy.pop("ct_shown", None)
+        cy.pop("ct_stop", None)
+        try:
+            cy["ct_hours"] = cyclone_map.transport_hours(path, names)
+        except cyclone_map.BROKEN as e:
+            cy["ct_hours"], cy["ct_stop"] = [], f"{type(e).__name__}: {e}"
+    if "ct_stop" in cy:
+        st.warning(L["ct_bad"])
+        with st.expander(L["get_details"], expanded=False, key="ct_why"):
+            st.code(cy["ct_stop"], language=None)
+    hours = cy["ct_hours"]
+    if not hours:
+        return
+    st.markdown(f"#### {L['ct_head']}")
+    start = path["rows"][path["start"]]["t"]
+    t = st.columns([1, 3])[0].selectbox(
+        L["ct_hour"], hours, index=min(range(len(hours)), key=lambda i: abs(hours[i] - start)),
+        key=f"ct_hour_{path['rows'][0]['t']}", format_func=lambda s: f"{cyclone.utc(s):%d.%m.%Y %H:%M}")
+    if cy.get("ct_shown") != (t, _L):            # drawn again only after a change
+        cy.pop("ct_shown", None)
+        try:
+            with st.spinner(L["cm_drawing"]):
+                cy["ct_fig"] = cyclone_map.draw_transport(cyclone_map.read_transport(path, t, names), L)
+                cy["ct_png"], cy["ct_shown"] = amsr3_map.png_bytes(cy["ct_fig"], dpi=130), (t, _L)
+        except (cyclone_map.Missing, *cyclone_map.BROKEN) as e:
+            st.warning(L["ct_bad"])
+            with st.expander(L["get_details"], expanded=False, key="ct_why_hour"):
+                st.code(f"{type(e).__name__}: {e}", language=None)
+            return
+    st.image(cy["ct_png"], width="stretch")
+    st.caption(L["ct_note"])
+    if st.button(L["save"], key="ct_save"):
+        try:
+            used = amsr3_map.save_png(cy["ct_fig"], paths.new(
+                f"cyclone_{cyclone.utc(t):%Y%m%d_%H%M}_transport.png", "maps"))
+            st.success(L["saved"](os.path.relpath(used, HERE)))
+        except OSError as e:
+            _show_stop("write", f"{type(e).__name__}: {e}")
+
+
 def _follow(lat, lon, when):
     """Follow the centre from this place and time; the result stays for the next redraws."""
     st.session_state.pop("_cyclone", None)
@@ -1902,6 +1949,8 @@ with tab_cyclone:
                     else L["cy_found"](len(rows), path["km"]))
         _show_path(cy, "cy_hourly", L["cy_note"])
         _pressure_graph(cy)
+        if cy.get("accepted"):
+            _transport_map(cy)
 
         # passes over the moving centre: only after the path is accepted
         st.markdown("---")

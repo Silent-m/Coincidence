@@ -43,8 +43,9 @@ Version 0.3.0 (December 2026). Each version is also a git tag (`v0.3.0`).
   one `.nc` file. The size is checked before the download (`--max-mb`).
   `--vars` chooses other quantities: `vapour`, `cloud` (cloud liquid water),
   `rain` (rain and snow of the hour before; alone only), `seatemp` (sea surface
-  temperature) or `t500` (air temperature at 500 hPa; alone only). `--hours`
-  takes only some hours of each day.
+  temperature), `t500` (air temperature at 500 hPa; alone only) or `transport`
+  (water vapour transport of the whole air column, for atmospheric rivers).
+  `--hours` takes only some hours of each day.
 - **`himawari_get.py`** — downloads Himawari-9 infrared images (every 10
   minutes, no account): only the chosen strips of the full image, 1 (north) to
   10 (south). The sizes are checked before the download (`--max-mb`).
@@ -110,8 +111,8 @@ Version 0.3.0 (December 2026). Each version is also a git tag (`v0.3.0`).
   Cyclone tab (not started by itself).
 - **`cyclone_map.py`** — reads and draws the pictures of the Cyclone tab
   (not started by itself): Himawari-9, Metop (AVHRR) or Meteosat clouds, pressure lines of ERA5 and of JMA
-  (JRA-3Q), ASCAT wind, centres and shoreline; a map of ASCAT wind speed; and four small maps of water
-  vapour, cloud water and precipitation from ERA5.
+  (JRA-3Q), ASCAT wind, centres and shoreline; a map of ASCAT wind speed; four small maps of water
+  vapour, cloud water and precipitation from ERA5; and a wide map of the water vapour transport.
 - **`pass_preview.py`** — draws the small maps beside the passes in the
   Download and Cyclone tabs (not started by itself).
 - **`track_profile.py`** — brightness temperatures of AMSR2 and AMSR3 along
@@ -233,6 +234,11 @@ The interface can be used from this computer only. Tabs:
   If the pressure is missing, "Download ERA5 and JMA" gets it. While ERA5 is
   still waiting in its queue, a rough first path from JMA (every 6 hours,
   needs `eccodes`) is shown.
+  If `data/era5` has the water vapour transport (`era5_get.py --vars transport`), a wide
+  map of it follows after "Accept this path", for any hour of the file up to 5 days before
+  or after the path: colour from 250 kg/(m s), the usual lower limit of an atmospheric
+  river, arrows for the direction, the path, the centre, and the highest transport within
+  1000 km of it. Whether a band is an atmospheric river is left to the user.
   After "Accept this path", "Search passes" lists the passes of AMSR2, AMSR3 and
   GMI with the moving centre inside their swath, each with a small map, the
   pressure and the part covered within 500 km; passes up to 30 minutes before the
@@ -314,6 +320,7 @@ python amsr3_get.py --inst GMI --start 2025-10-18 --user NAME --key "C:\keys\pri
 python era5_get.py --box 135 185 30 65 --start 2026-11-28 --end 2026-11-30
 python era5_get.py --vars rain --box 135 185 30 65 --start 2026-11-28 --end 2026-11-30
 python era5_get.py --vars t500 --hours 0 6 12 18 --box 140 165 46 62 --start 2026-12-13
+python era5_get.py --vars transport --hours 0 6 12 18 --box -90 20 20 72 --start 2026-10-12 --end 2026-10-14
 python jra3q_get.py --start 2026-11-28 --end 2026-11-30
 python jra3q_get.py --start 2026-11-29 --hours 12
 python himawari_get.py --time "2026-11-29 14:30" "2026-11-30 00:20" --strips 1 2

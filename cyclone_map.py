@@ -90,6 +90,7 @@ class Missing(Exception):
     """This layer cannot be drawn. kind: "none" (no file near this time), "part" (only some
     strips), "meteosat" (no Meteosat image near this time; detail: the area W E S N to download),
     "meteosat_bad" (the nearest one is damaged; detail: that area and the text),
+    "avhrr_bad" (damaged AVHRR files were passed over; the clouds can still be there; text in detail),
     "unseen" (outside the image), "library" or "bad" (damaged file, text in detail)."""
 
     def __init__(self, kind, detail=None):
@@ -271,9 +272,9 @@ def avhrr_step(path):
         return math.inf
 
 
-def avhrr(names, centre, t, lon, lat):
+def avhrr(names, centre, t, lon, lat, broken):
     """The nearest AVHRR image that shows the centre, on the map with these longitudes and latitudes, or None.
-    Of images of the same minute, the finest."""
+    Of images of the same minute, the finest. A damaged file is passed over and added to the list broken."""
     found = []
     for name in names:
         m = AVHRR_NAME.search(name)
@@ -282,7 +283,11 @@ def avhrr(names, centre, t, lon, lat):
             if abs(start - t) <= MAX_AGE["clouds"]:
                 found.append((abs(start - t), avhrr_step(name), name, start, m[1]))
     for *_, name, start, sat in sorted(found):
-        lons, lats, data = read_avhrr(name, sat)
+        try:
+            lons, lats, data = read_avhrr(name, sat)
+        except BROKEN as e:
+            broken.append(f"{os.path.basename(name)}: {type(e).__name__}: {e}")
+            continue
         middle = (lons[0] + lons[-1]) / 2                          # the map can cross the 180 meridian
 
         def pixels(x, y):
@@ -298,12 +303,13 @@ def avhrr(names, centre, t, lon, lat):
     return None
 
 
-def clouds(names, centre, t):
-    """The nearest image on the map. Returns the layer and the strips that are missing (Himawari-9)."""
+def clouds(names, centre, t, broken):
+    """The nearest image on the map. Returns the layer and the strips that are missing (Himawari-9).
+    Damaged AVHRR files that were passed over are added to the list broken."""
     a = np.arange(-HALF_KM, HALF_KM, STEP_KM) + STEP_KM / 2
     lon, lat = unflat(*np.meshgrid(a, a), centre)
     if image_time(*centre, 0) is None:
-        return avhrr(names, centre, t, lon, lat) or meteosat(names, centre, t, lon, lat), None
+        return avhrr(names, centre, t, lon, lat, broken) or meteosat(names, centre, t, lon, lat), None
     line = line_column(lon, lat, GRID)[0]
     need = sorted({int(s) + 1 for s in np.unique(line[np.isfinite(line)] // STRIP)})
     images = {}
@@ -505,8 +511,8 @@ def read(path, t, names):
     Returns {"t", "centre", "layers": {name: data}, "missing": [(name, kind, detail)]}."""
     here = cyclone.at(path, t)
     centre = here["lon"], here["lat"]
-    layers, missing = {"centres": here}, []
-    for name, work in (("clouds", lambda: clouds(names["clouds"], centre, t)),
+    layers, missing, broken = {"centres": here}, [], []
+    for name, work in (("clouds", lambda: clouds(names["clouds"], centre, t, broken)),
                        ("era5", lambda: era5(names["era5"], centre, t)),
                        ("jma", lambda: jma(names["jma"], centre, t)),
                        ("wind", lambda: wind(names["wind"], centre, t, path))):
@@ -516,6 +522,8 @@ def read(path, t, names):
             missing.append((name, e.kind, e.detail))
         except BROKEN as e:
             missing.append((name, "bad", f"{type(e).__name__}: {e}"))
+    if broken:
+        missing.insert(0, ("clouds", "avhrr_bad", "\n".join(broken)))
     if "clouds" in layers:
         layers["clouds"], lost = layers["clouds"]
         if lost:

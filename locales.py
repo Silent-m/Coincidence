@@ -505,6 +505,7 @@ _T = {
   "cm_library":   ("The JMA pressure cannot be read: the Python library eccodes is missing or does not start. "
                    "This command installs it (about 8 MB); then restart the program:"),
   "cm_bad":       lambda name: f"This layer is left out, its file could not be read: {name}.",
+  "cm_avhrr_bad": "A damaged AVHRR file was skipped. Its name is under \"Technical details\".",
   "cm_small":     "Water vapour, cloud water and precipitation (ERA5)",
   "cm_maps":      {"vapour": "Total water vapour", "cloud": "Cloud liquid water",
                    "rain": "Precipitation in 1 hour", "rain24": "Precipitation in 24 hours"},
@@ -1099,6 +1100,7 @@ _T = {
   "cm_library":   ("Не удалось прочитать данные JMA о давлении: библиотека Python eccodes не установлена или не "
                    "запускается. Установите её командой, показанной ниже (около 8 МБ), и перезапустите программу."),
   "cm_bad":       lambda name: f"Не удалось прочитать файл, слой не показан: {name}.",
+  "cm_avhrr_bad": "Повреждённый файл AVHRR пропущен. Его имя указано в разделе «Технические сведения».",
   "cm_small":     "Водяной пар, вода в облаках и осадки (ERA5)",
   "cm_maps":      {"vapour": "Влагозапас атмосферы", "cloud": "Водозапас облаков",
                    "rain": "Осадки за 1 час", "rain24": "Осадки за 24 часа"},

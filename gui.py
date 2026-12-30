@@ -1492,8 +1492,8 @@ def _follow(lat, lon, when):
 
 def _layer_missing(name, kind, detail, t):
     """Why a layer is not in the picture, and how to get its data. A button downloads only when pressed."""
-    if kind == "bad":
-        st.warning(L["cm_bad"](L["cm_layers"][name]))
+    if kind in ("bad", "avhrr_bad"):
+        st.warning(L["cm_avhrr_bad"] if kind == "avhrr_bad" else L["cm_bad"](L["cm_layers"][name]))
         with st.expander(L["get_details"], expanded=False):
             st.code(detail, language=None)
     elif kind in ("unseen", "library"):

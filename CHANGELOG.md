@@ -5,6 +5,7 @@ What changed for users, newest first.
 ## Unreleased
 
 ### Added
+- Cyclone tab: a button under the map of the path saves it as a PNG in `results/maps`.
 - Cyclone tab: a wide map of the water vapour transport from ERA5, for atmospheric rivers, with the shoreline, the path and the centre of the cyclone, the direction, and the highest transport within 1000 km of the centre. It appears after "Accept this path" when `data/era5` has the transport for these days; it can be saved as a PNG.
 - `era5_get.py`: water vapour transport of the whole air column (`--vars transport`) can be downloaded too. It shows atmospheric rivers.
 - Cyclone tab: "Cloud colours" changes the colours of the cloud picture: blue to yellow (as before), blue to red, or grey with cold clouds white. The choice is remembered for the next start; the temperature scale stays the same.

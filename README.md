@@ -225,7 +225,7 @@ The interface can be used from this computer only. Tabs:
   (from `era5_get.py`): map with the shoreline, and table. The path ends where
   the low has no centre of its own any more. It can go over to another low
   nearby: where the centre moves more than 100 km in one hour, a warning names
-  the hours.
+  the hours. The map can be saved as a PNG in `results/maps`.
   Under it, a graph shows the pressure in the centre against time: the largest
   fall in 24 hours, the limit for an explosive cyclone at that latitude
   (24 hPa x sin(latitude) / sin(60), Sanders and Gyakum, 1980) and, if the files

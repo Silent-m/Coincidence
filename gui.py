@@ -1457,8 +1457,8 @@ def _show_first(first):
         _show_path(first, "cy_6hourly", L["cy_first_note"])
 
 
-def _show_path(cy, dots, note):
-    """Begin and end, map and table of the path cy["path"]."""
+def _show_path(cy, dots, note, save=False):
+    """Begin and end, map and table of the path cy["path"]. save: with a button under the map to save it."""
     path, rows = cy["path"], cy["path"]["rows"]
     st.markdown("\n".join(f"- {L[side](cyclone.utc(r['t']).strftime('%d.%m.%Y %H:%M'), L['cy_why'][why])}"
                           for side, r, why in (("cy_begin", rows[0], path["begin"]),
@@ -1466,9 +1466,18 @@ def _show_path(cy, dots, note):
     if path["bad"]:
         st.warning(L["cy_bad"](", ".join(os.path.basename(n) for n in path["bad"])))
     if cy.get("lang") != _L:        # drawn once per language
-        cy["png"], cy["lang"] = amsr3_map.png_bytes(cyclone.draw_path(path, L, dots), dpi=130), _L
+        cy["path_fig"] = cyclone.draw_path(path, L, dots)
+        cy["png"], cy["lang"] = amsr3_map.png_bytes(cy["path_fig"], dpi=130), _L
     c1, c2 = st.columns([3, 2])
     c1.image(cy["png"], width="stretch")
+    if save and c1.button(L["save"], key="cy_path_save"):
+        first, last = cyclone.utc(rows[0]["t"]), cyclone.utc(rows[-1]["t"])
+        try:
+            used = amsr3_map.save_png(cy["path_fig"], paths.new(
+                f"cyclone_{first:%Y%m%d%H}_{last:%Y%m%d%H}_path.png", "maps"))
+            c1.success(L["saved"](os.path.relpath(used, HERE)))
+        except OSError as e:
+            _show_stop("write", f"{type(e).__name__}: {e}")
     cols = L["cy_cols"]
     c2.dataframe(pd.DataFrame({
         cols["time"]: [f"{cyclone.utc(r['t']):%Y-%m-%d %H:%M}" for r in rows],
@@ -2002,7 +2011,7 @@ with tab_cyclone:
                     else L["cy_found"](len(rows), path["km"]))
         if "opened" not in cy and path["km"] > cyclone.FAR_KM:
             st.warning(L["cy_far"](path["km"]))
-        _show_path(cy, "cy_hourly", L["cy_note"])
+        _show_path(cy, "cy_hourly", L["cy_note"], save=True)
         _pressure_graph(cy)
         if cy.get("accepted"):
             _transport_map(cy)

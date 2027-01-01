@@ -34,6 +34,7 @@ What changed for users, newest first.
 - Cyclone tab: closer than 20° to the equator the limit for an explosive cyclone is no longer used; the largest fall in 24 hours is still shown. Before, the limit was almost zero there, and a small fall looked explosive.
 - Cyclone tab: a damaged AVHRR file no longer stops the cloud picture. The next nearest AVHRR image is taken, or else Meteosat, and a message names the skipped file.
 - `avhrr_get.py`: an AVHRR image with no data at all no longer counts as downloaded. A new one does not get its final name, and a message says that the image is empty; if an empty one is already saved, the image is ordered again under a new name.
+- Cyclone tab: where the centre moves more than 100 km in one hour, a warning under the path names the hours and the distance, because the path may have changed to another low there. The path itself is not changed. Before, nothing was said.
 
 ### Changed
 - All tabs: the fields take only values that make sense. Latitude and longitude have at most 2 digits after the point and stay on the globe; the radius is 1-2000 km, the time gap at most 1440 minutes, and dates end today (UTC). A digit too many is not taken.

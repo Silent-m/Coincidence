@@ -361,6 +361,9 @@ _T = {
   "cy_found":     lambda n, km: f"Path of the centre: {n} hours. The first centre is {km:.0f} km from the given place.",
   "cy_begin":     lambda t, why: f"Begins {t} UTC: {why}.",
   "cy_end":       lambda t, why: f"Ends {t} UTC: {why}.",
+  "cy_long":      lambda km: (f"At the times below the centre moves more than {km} km in one hour. The path may have "
+                              "changed to another low there. Check it on the map before you accept it."),
+  "cy_long_step": lambda a, b, km: f"{a} – {b} UTC: up to {km:.0f} km in one hour",
   "cy_why":       {"kept": "as saved earlier", "data": "no pressure data beyond this hour",
                    "edge": "the centre is at the edge of the downloaded area",
                    "faded": "beyond this hour the low has no centre of its own",
@@ -955,6 +958,9 @@ _T = {
                                  f"время центр находился в {km:.0f} км от заданного места."),
   "cy_begin":     lambda t, why: f"Начало траектории: {t} UTC ({why}).",
   "cy_end":       lambda t, why: f"Конец траектории: {t} UTC ({why}).",
+  "cy_long":      lambda km: (f"В указанные ниже сроки центр смещается более чем на {km} км за час. Возможно, "
+                              "траектория перешла к другому циклону. Проверьте её на карте, прежде чем принять."),
+  "cy_long_step": lambda a, b, km: f"{a} – {b} UTC: до {km:.0f} км за час",
   "cy_why":       {"kept": "по сохранённым ранее данным", "data": "граница имеющихся данных о давлении",
                    "edge": "центр у границы загруженного района",
                    "faded": "за пределами этого срока отдельный центр не выделяется",

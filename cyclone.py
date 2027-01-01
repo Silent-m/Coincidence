@@ -5,7 +5,8 @@ Centre = grid point with the lowest pressure of its surroundings (0.25 degree gr
 place moves in steps of up to about 25 km). Starting from the centre nearest to the given
 place, the path is followed hour by hour, forward and back. In each step the new centre is
 the one nearest to where the last movement leads, never farther than MAX_STEP km from the
-last one. If there is none, the path ends: it never jumps to another low.
+last one. If there is none, the path ends. It can still go over to another low that is near
+enough; long_steps finds the hours where the centre moves suspiciously far.
 
 Input: the files of era5_get.py with pressure (variable msl), all in data/era5.
 
@@ -50,6 +51,7 @@ from coincidence import R_EARTH
 HOUR = 3600
 START_KM = 500      # the first centre is looked for this far from the given place
 MAX_STEP = 200      # longest way of the centre in one hour, on the grid
+LONG_STEP = 100     # a longer way in one hour is reported: perhaps another low
 JMA_STEP = 750      # the same in the 6 hours between two JMA times
 JMA_MISS = 500      # JMA: farther than this from where the last movement leads is another low ...
 SLOW_KM = 300       # ... unless it is this close to the last place: the cyclone has slowed down
@@ -239,6 +241,21 @@ def _path(data, lat, lon, when, step, *limits):
     after, end = _walk(data, first, step, *limits)
     return {"rows": before[::-1] + [first] + after, "start": len(before), "km": km,
             "begin": begin, "end": end, "bad": data.bad}
+
+
+def long_steps(rows):
+    """Where the centre moves more than LONG_STEP km in one hour: [(begin, end, longest way in km)],
+    hours in a row joined. Only steps of one hour count, so the JMA path has none."""
+    out = []
+    for a, b in zip(rows, rows[1:]):
+        km = float(distance(a["lat"], a["lon"], b["lat"], b["lon"]))
+        if b["t"] - a["t"] != HOUR or km <= LONG_STEP:
+            continue
+        if out and out[-1][1] == a["t"]:
+            out[-1] = out[-1][0], b["t"], max(out[-1][2], km)
+        else:
+            out.append((a["t"], b["t"], km))
+    return out
 
 
 def utc(t):

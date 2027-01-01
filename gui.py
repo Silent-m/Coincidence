@@ -1432,6 +1432,11 @@ def _show_path(cy, dots, note):
                        for r in rows]}), hide_index=True, width="stretch",
         height=min(640, 38 + 35 * len(rows)))
     st.caption(note)
+    far = cyclone.long_steps(rows)
+    if far:
+        st.warning(L["cy_long"](cyclone.LONG_STEP) + "\n\n" + "\n".join(
+            "- " + L["cy_long_step"](*(cyclone.utc(t).strftime("%d.%m.%Y %H:%M") for t in (a, b)), km)
+            for a, b, km in far))
 
 
 def _pressure_graph(cy):

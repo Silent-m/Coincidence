@@ -50,6 +50,7 @@ from coincidence import R_EARTH
 
 HOUR = 3600
 START_KM = 500      # the first centre is looked for this far from the given place
+FAR_KM = 200        # a first centre farther than this from the given place is reported: perhaps another low
 MAX_STEP = 200      # longest way of the centre in one hour, on the grid
 LONG_STEP = 100     # a longer way in one hour is reported: perhaps another low
 JMA_STEP = 750      # the same in the 6 hours between two JMA times

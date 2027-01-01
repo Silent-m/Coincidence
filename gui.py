@@ -2000,6 +2000,8 @@ with tab_cyclone:
         rows = path["rows"]
         st.markdown(L["ca_opened"](_saved_label(cy["opened"])) if "opened" in cy
                     else L["cy_found"](len(rows), path["km"]))
+        if "opened" not in cy and path["km"] > cyclone.FAR_KM:
+            st.warning(L["cy_far"](path["km"]))
         _show_path(cy, "cy_hourly", L["cy_note"])
         _pressure_graph(cy)
         if cy.get("accepted"):

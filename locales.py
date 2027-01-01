@@ -359,6 +359,8 @@ _T = {
   "cy_file":      "An ERA5 file could not be read.",
   "cy_bad":       lambda names: f"Files that could not be opened were left out: {names}",
   "cy_found":     lambda n, km: f"Path of the centre: {n} hours. The first centre is {km:.0f} km from the given place.",
+  "cy_far":       lambda km: (f"The first centre is {km:.0f} km from the given place. It may be another low. "
+                              "Check it on the map before you accept the path."),
   "cy_begin":     lambda t, why: f"Begins {t} UTC: {why}.",
   "cy_end":       lambda t, why: f"Ends {t} UTC: {why}.",
   "cy_long":      lambda km: (f"At the times below the centre moves more than {km} km in one hour. The path may have "
@@ -963,6 +965,8 @@ _T = {
   "cy_bad":       lambda names: f"Не удалось открыть файлы, они пропущены: {names}",
   "cy_found":     lambda n, km: (f"Найдено положений центра: {n} (по одному на каждый час). В указанное "
                                  f"время центр находился в {km:.0f} км от заданного места."),
+  "cy_far":       lambda km: (f"Ближайший найденный центр находится в {km:.0f} км от заданного места. Возможно, это "
+                              "другой циклон. Проверьте его на карте, прежде чем принять траекторию."),
   "cy_begin":     lambda t, why: f"Начало траектории: {t} UTC ({why}).",
   "cy_end":       lambda t, why: f"Конец траектории: {t} UTC ({why}).",
   "cy_long":      lambda km: (f"В указанные ниже сроки центр смещается более чем на {km} км за час. Возможно, "

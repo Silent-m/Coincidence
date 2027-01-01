@@ -40,6 +40,7 @@ What changed for users, newest first.
 - `ascat_get.py`: a small area (under about 125 km) that lies between two of the saved scan lines is no longer missed. The positions of the lines between are worked out from the saved ones, with no extra download. Before, the program could say that the orbit does not cross the area.
 - `ascat_get.py`: a whole orbit saved in the older netCDF format, which the picture cannot read, no longer stops the download of the lines that the picture needs. The file stays, and a message names it. With `--whole` it still counts, so the same file is not downloaded twice.
 - Meteosat images: "Cancel" or "Exit" just after the order was sent, before EUMETSAT gave its number, no longer leaves the order at EUMETSAT: the program waits for the number, then deletes the order. If an order cannot be deleted, a note with its number is kept in `data/meteosat`, and the Cyclone tab shows a warning with the button "Delete again". Before, nothing was said.
+- Cyclone tab: if the first centre is more than 200 km from the given place, a warning names the distance, because it may be another low. The path itself is not changed. Before, the distance was only part of an ordinary sentence.
 
 ### Changed
 - All tabs: the fields take only values that make sense. Latitude and longitude have at most 2 digits after the point and stay on the globe; the radius is 1-2000 km, the time gap at most 1440 minutes, and dates end today (UTC). A digit too many is not taken.

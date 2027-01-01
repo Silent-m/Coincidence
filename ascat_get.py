@@ -46,6 +46,8 @@ ARCHIVE = "https://archive.podaac.earthdata.nasa.gov/"
 VARIABLES = ("lat", "lon", "time", "wind_speed", "wind_dir", "wvc_quality_flag")
 STEP = 10                                       # every 10th scan line (125 km) to find the area
 TIMEOUT = 120
+OLD_FORMAT = "whole orbit in the older netCDF format, which the picture cannot read"
+WITHOUT_WHOLE = "The same command without --whole downloads the lines that the picture needs."
 
 
 class Failed(Exception):
@@ -213,13 +215,28 @@ def complete(source, names, shape):
         return False
 
 
+def old_format(source):
+    """True if this file (path or bytes) is in the older netCDF format, which the picture cannot read."""
+    if isinstance(source, bytes):
+        return source[:3] == b"CDF"
+    try:
+        with open(source, "rb") as f:
+            return f.read(3) == b"CDF"
+    except OSError:
+        return False
+
+
+def saved_old(name):
+    """Paths of the whole orbit files in the older netCDF format."""
+    return [p for p, _ in saved_files(name, "") if old_format(p)]
+
+
 def saved_whole(name):
-    """Path of the whole orbit file, or None."""
+    """Path of the whole orbit file that the picture can read, or None."""
     for p, _ in saved_files(name, ""):
+        if old_format(p):                       # see nothing_to_do
+            continue
         try:
-            with open(p, "rb") as f:
-                if f.read(3) == b"CDF":         # the older netCDF format: cannot be checked here
-                    return p
             with h5py.File(p, "r") as f:
                 if complete(p, VARIABLES, f["lat"].shape):
                     return p
@@ -274,17 +291,28 @@ def new_path(stem):
 
 def nothing_to_do(name, box, whole):
     """True if everything asked for is saved. Says what is there and what is missing.
-    Only reads the disk: no login, no internet."""
+    Only reads the disk: no login, no internet.
+    A whole orbit in the older netCDF format counts only with --whole: the picture cannot read it,
+    but the same file must not come twice."""
     if saved_whole(name):
         print(f"  {name}.nc  whole orbit already there, nothing to download")
         return True
+    old = saved_old(name)
+    for p in old:
+        print(f"  {os.path.basename(p)}  {OLD_FORMAT}" + ("" if whole else "; not counted, the file stays"))
     positions = saved_positions(name)
     if positions is None:
+        if whole and old:
+            print(f"  whole orbit already there, nothing to download. {WITHOUT_WHOLE}")
+            return True
         print("  positions of this orbit not saved yet: the lines needed are not known before the download")
         return False
     try:
         needed, missing = compare(name, box, positions)
     except Failed:
+        if whole and old:
+            print("  whole orbit already there, nothing to download; this orbit does not cross the area")
+            return True
         if whole:                               # the whole file was asked for: let it come
             return False
         raise
@@ -292,6 +320,9 @@ def nothing_to_do(name, box, whole):
         print(f"  scan lines {text(needed)}  already there, nothing to download")
         return True
     print(f"  scan lines needed: {text(needed)}; not saved yet: {text(missing)}")
+    if whole and old:
+        print(f"  whole orbit already there, nothing to download. {WITHOUT_WHOLE}")
+        return True
     return False
 
 
@@ -338,6 +369,8 @@ def get_whole(session, granule, name, max_mb):
     if not is_netcdf(data):
         raise Failed("the server did not send a netCDF file")
     save(data, new_path(name))
+    if old_format(data):
+        print(f"  {OLD_FORMAT}. {WITHOUT_WHOLE}")
     return len(data) / 1e6
 
 

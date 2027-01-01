@@ -38,6 +38,7 @@ What changed for users, newest first.
 - Cyclone tab: where the centre moves more than 100 km in one hour, a warning under the path names the hours and the distance, because the path may have changed to another low there. The path itself is not changed. Before, nothing was said.
 - `era5_get.py`: an ERA5 order that was interrupted (internet, computer off, "Cancel") is no longer sent a second time. The order number is saved in `data/era5`, and the next run with the same command waits for that order and downloads it. Before, a new order was sent and the old one stayed waiting at Copernicus.
 - `ascat_get.py`: a small area (under about 125 km) that lies between two of the saved scan lines is no longer missed. The positions of the lines between are worked out from the saved ones, with no extra download. Before, the program could say that the orbit does not cross the area.
+- `ascat_get.py`: a whole orbit saved in the older netCDF format, which the picture cannot read, no longer stops the download of the lines that the picture needs. The file stays, and a message names it. With `--whole` it still counts, so the same file is not downloaded twice.
 - Meteosat images: "Cancel" or "Exit" just after the order was sent, before EUMETSAT gave its number, no longer leaves the order at EUMETSAT: the program waits for the number, then deletes the order. If an order cannot be deleted, a note with its number is kept in `data/meteosat`, and the Cyclone tab shows a warning with the button "Delete again". Before, nothing was said.
 
 ### Changed

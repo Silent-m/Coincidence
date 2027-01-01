@@ -292,6 +292,7 @@ def download(client, request, names, start, end, max_mb):
         sys.exit(f"ERA5 download failed: {e}")
     with open(part, "rb") as f:
         if f.read(4) != b"\x89HDF":
+            forget(note)                        # this order is finished: the next run sends a new one
             sys.exit(f"The file is not NetCDF4; it is kept as {part}")
     out = free_name(out)                        # only now: the name may be taken since the start
     os.rename(part, out)

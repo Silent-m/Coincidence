@@ -52,6 +52,9 @@ ORBIT0 = dt.datetime(2026, 11, 28, tzinfo=dt.timezone.utc)
 TESTED = (dt.date(2026, 10, 13), dt.date(2026, 12, 9))         # real passes compared with these orbits
 SWATH = 1450                                     # km seen on each side of the track
 NEAR = 5                                         # minutes allowed between --time and the pass
+# channel 4 (10.8 um): central wavenumber (1/cm), EUMETSAT NWP SAF. The band correction is not known,
+# so the temperature can be wrong by a few tenths of a degree
+WAVENUMBER = {"Metop-B": 931.313, "Metop-C": 930.310}
 
 
 def nearest_pass(sat, when, box):
@@ -130,10 +133,24 @@ def readable(path):
         return False
 
 
+def temperature(rad, sat):
+    """Temperature (K) of channel 4 from its radiance in mW/(m2 sr cm-1); the file does not name the
+    unit. NaN where there is no data (a large negative number). None if the numbers cannot be such a
+    radiance: the middle temperature of the image is not between 180 and 330 K.
+    cyclone_map.read_avhrr() uses it too, so a file that is downloaded is a file that the map can draw."""
+    vc = WAVENUMBER[sat]
+    rad = np.where(rad > 0, rad, np.nan).astype(float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        k = 1.43877523 * vc / np.log(1.19104273e-5 * vc ** 3 / rad + 1)
+    if np.isfinite(k).any() and not 180 < np.nanmedian(k) < 330:
+        return None
+    return k
+
+
 def fault(path):
-    """What is wrong with the image in this file, or None. The size is compared as in
-    cyclone_map.read_avhrr(), which would refuse the file. No data is a large negative number, as
-    there. Empty parts are normal: the area can reach over the edge of the pass."""
+    """What is wrong with the image in this file, or None. The size and the temperature are checked
+    as in cyclone_map.read_avhrr(), which would refuse the file. No data is a large negative number,
+    as there. Empty parts are normal: the area can reach over the edge of the pass."""
     try:
         with h5py.File(path, "r") as f:
             rad, size = f["channel_4"][()], (len(f["lat"]), len(f["lon"]))
@@ -141,6 +158,8 @@ def fault(path):
                 return "the size of the image does not fit its longitudes and latitudes"
             if not np.any(np.isfinite(rad) & (rad > 0)):
                 return "the image is empty (no pixel has a value)"
+            if temperature(rad, os.path.basename(path)[:7]) is None:       # the name begins with Metop-B or Metop-C
+                return "the image has another calibration than expected"
     except (OSError, KeyError, ValueError, TypeError):
         return "the image cannot be read"
     return None

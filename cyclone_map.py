@@ -79,10 +79,8 @@ METEOSAT_NAME = re.compile(r"(MSG[1-4])_(\d{8}T\d{6})Z_IR_108_W(-?\d+)_E(-?\d+)_
 # channel IR 10.8 um: wavenumber (1/cm), alpha, beta of Meteosat-8, 9, 10 and 11, by the satellite number in the file
 METEOSAT_IR = {321: ("Meteosat-8", 930.647, 0.9983, 0.625), 322: ("Meteosat-9", 931.7, 0.9983, 0.64),
                323: ("Meteosat-10", 929.842, 0.9983, 0.6084), 324: ("Meteosat-11", 931.122, 0.9983, 0.6256)}
-# AVHRR on Metop, channel 4 (10.8 um), from avhrr_get.py: central wavenumber (1/cm), EUMETSAT NWP SAF.
-# The band correction is not known, so the temperature can be wrong by a few tenths of a degree
+# AVHRR on Metop, channel 4 (10.8 um), from avhrr_get.py
 AVHRR_NAME = re.compile(r"(Metop-[BC])_(\d{8}T\d{4})Z_orbit\d{8}T\d{6}Z_IR_108_.*\.nc$")
-AVHRR_IR = {"Metop-B": 931.313, "Metop-C": 930.310}
 STRIP = 550                    # lines of one strip
 # wind speed map: size of an ASCAT cell (km), limits of the colour steps (m/s), always the same
 CELL_KM = 12.5
@@ -249,20 +247,19 @@ def meteosat(names, centre, t, lon, lat):
 
 
 def read_avhrr(path, sat):
-    """An AVHRR file of avhrr_get.py: longitudes, latitudes and temperature (K). The file holds the
-    radiance in mW/(m2 sr cm-1), without naming the unit."""
+    """An AVHRR file of avhrr_get.py: longitudes, latitudes and temperature (K). The temperature is
+    worked out by avhrr_get.py, which checks a new file in the same way."""
     import h5py
+
+    import avhrr_get
 
     with h5py.File(path, "r") as f:
         lon, lat = f["lon"][()].astype(float), f["lat"][()].astype(float)
         rad = f["channel_4"][()].astype(float)
     if rad.shape != (len(lat), len(lon)) or min(rad.shape) < 2:
         raise ValueError("the size of the image does not fit its longitudes and latitudes")
-    vc = AVHRR_IR[sat]
-    with np.errstate(divide="ignore", invalid="ignore"):
-        rad[~(rad > 0)] = np.nan                                   # no data: a large negative number
-        k = 1.43877523 * vc / np.log(1.19104273e-5 * vc ** 3 / rad + 1)
-    if np.isfinite(k).any() and not 180 < np.nanmedian(k) < 330:
+    k = avhrr_get.temperature(rad, sat)
+    if k is None:
         raise ValueError("the image has another calibration than expected")
     return lon, lat, k.astype(np.float32)
 

@@ -43,6 +43,7 @@ import era5_get
 import gmi_map
 import jra3q_get
 import logins
+import meteosat_get
 import pass_preview
 import paths
 import subset_map
@@ -388,24 +389,69 @@ def _job_stop(job):
     """Stop a download for the picture of the cyclone, with the commands that still wait."""
     job["cancelled"] = True
     proc, reader, lines = job["proc"], job["reader"], job["lines"]
+    deleting = st.session_state.setdefault("_cm_deleting", {})
     if proc and proc.poll() is None:
+        if _order_number(lines) == "":           # the page stays free while the number is on its way
+            threading.Thread(target=_order_wait, args=(proc, lines, deleting), daemon=True).start()
+            return
         proc.kill()
         reader.join(2)                           # the last lines
-        _order_forget(lines)
+        _order_forget(_order_number(lines), deleting)
 
 
-def _order_forget(lines):
+def _order_number(lines):
+    """Number of the last Meteosat order; "" while it is sent but has no number yet; None if there is no order."""
+    last = re.findall(r"^  (?:(sending the order)|order number: ([\w-]+)|FAILED: .*)$", "\n".join(lines), re.M)
+    return (last[-1][1] or ("" if last[-1][0] else None)) if last else None
+
+
+def _order_wait(proc, lines, deleting):
+    """"Cancel" between the order and its number: wait for the number, then delete the order. If "Exit" ends
+    this wait, meteosat_get.py sees that nobody reads its lines any more and deletes the order itself."""
+    while proc.poll() is None and _order_number(lines) == "":
+        time.sleep(0.1)
+    _order_forget(_order_number(lines), deleting)
+    proc.kill()
+
+
+def _order_forget(number, deleting):
     """A killed meteosat_get.py cannot delete its order at EUMETSAT, where the space for orders is
-    limited. A small hidden program does it; it goes on after "Exit" too."""
-    numbers = re.findall(r"^  order number: ([\w-]+)$", "\n".join(lines), re.M)
-    if numbers:                                  # the orders before the last one are deleted already
+    limited. A small hidden program does it; it goes on after "Exit" too. If it fails, it leaves a note."""
+    if number:                                   # the orders before the last one are deleted already
         try:
-            subprocess.Popen(
-                [sys.executable, os.path.join(HERE, "meteosat_get.py"), f"--forget={numbers[-1]}"], cwd=HERE,
+            deleting[number] = subprocess.Popen(
+                [sys.executable, os.path.join(HERE, "meteosat_get.py"), f"--forget={number}"], cwd=HERE,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except OSError:                          # not started: the order stays
-            pass
+        except OSError:                          # not started
+            meteosat_get.keep_note(number)
+
+
+def _orders_left():
+    """A warning for every Meteosat order that could not be deleted at EUMETSAT, with "Delete again"."""
+    deleting = st.session_state.setdefault("_cm_deleting", {})
+
+    def running():
+        return [n for n, proc in list(deleting.items()) if proc.poll() is None]
+
+    def show():
+        busy = running()
+        if at_work != bool(busy):
+            st.rerun()                           # the whole page: look every 3 seconds, or no more
+        for p in sorted(glob.glob(os.path.join(glob.escape(paths.folder("meteosat")), "meteosat_order_*.txt"))):
+            number = re.fullmatch(r"meteosat_order_([\w-]+)\.txt", os.path.basename(p))
+            if not number:
+                continue
+            number = number[1]
+            if number in busy:
+                st.info(L["cm_order_deleting"](number))
+            else:
+                st.warning(L["cm_order_left"](number, number in deleting))
+                st.button(L["cm_order_again"], key=f"cm_order_{number}", on_click=_order_forget,
+                          args=(number, deleting))
+
+    at_work = bool(running())
+    st.fragment(show, run_every=3 if at_work else None)()
 
 
 # The browser remembers these choices by their label. When the labels change (other
@@ -1313,10 +1359,11 @@ def _job_progress(source):
     if not job["thread"].is_alive():
         st.rerun()                               # the whole page: shows the result
     with st.container(border=True):
-        st.markdown(_job_stage(source, job))
+        off = job["cancelled"]                   # only while a Meteosat order has no number yet
+        st.markdown(f"**{L['get_stopping']}**" if off else _job_stage(source, job))
         gone = int(time.time() - job["began"])
         st.caption(L["cm_job_time"](cyclone.utc(round(job["t"] / 60) * 60), f"{gone // 60}:{gone % 60:02d}"))
-        st.button(L["cy_cancel"], key=f"cm_cancel_{source}", on_click=_job_stop, args=(job,))
+        st.button(L["cy_cancel"], key=f"cm_cancel_{source}", on_click=_job_stop, args=(job,), disabled=off)
         with st.expander(L["get_details"], expanded=False, key=f"cm_log_{source}"):
             st.code("\n".join((job["log"] + job["lines"])[-15:]) or "…", language=None)
 
@@ -1914,6 +1961,7 @@ def _typed_time(path):
 
 
 with tab_cyclone:
+    _orders_left()
     _saved_list()
     st.caption(L["cy_help"])
     c1, c2, c3, c4 = st.columns(4)

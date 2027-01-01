@@ -156,6 +156,8 @@ def order(headers, name, box):
     west, east, south, north = box
     chain = {"product": "HRSEVIRI", "format": "msgnative", "filter": {"bands": ["channel_9"]},
              "roi": {"NSWE": [north, south, west, east]}}
+    print("  sending the order")                 # gui.py reads this line: now "Cancel" waits for the order number
+    time.sleep(0.5)                              # a "Cancel" at this moment still comes before the order
     r = requests.post(f"{API}/epcs/customisations", headers=headers, timeout=TIMEOUT,
                       params={"access_token": headers["Authorization"].split()[1]},
                       files={"product_paths": f"{API}/data/download/1.0.0/collections/"
@@ -192,7 +194,9 @@ def wait(headers, job):
 
 
 def forget(headers, job):
-    """Delete the finished order on the server: the space for orders there is limited."""
+    """Delete the finished order on the server: the space for orders there is limited.
+    Returns False if the server refused or did not answer."""
+    r = None
     try:
         for _ in range(2):                       # a second time only with a new pass
             r = requests.patch(f"{API}/epcs/customisations/delete", headers=headers, timeout=TIMEOUT,
@@ -200,7 +204,14 @@ def forget(headers, job):
             if r.status_code != 401 or not renew(headers):
                 break
     except (requests.RequestException, Failed):
-        pass
+        return False
+    return r.ok
+
+
+def listed(headers, job):
+    """Is the order still in the list on the server? None if the server did not answer."""
+    r = ask(f"{API}/epcs/customisations", headers)
+    return None if r is None else job in [o["id"] for o in answer(r, "orders").json()["data"]]
 
 
 def stop(headers, job):
@@ -208,12 +219,12 @@ def stop(headers, job):
     ask again until the order has been out of the list for a minute."""
     end, gone = time.time() + WAIT, None
     while time.time() < end:
-        r = ask(f"{API}/epcs/customisations", headers)
-        if r is not None and job not in [o["id"] for o in answer(r, "orders").json()["data"]]:
+        there = listed(headers, job)
+        if there is False:
             gone = gone or time.time()
             if time.time() - gone >= 60:
                 return
-        elif r is not None:
+        elif there:
             gone = None
             try:                                 # an order that has ended cannot be stopped: no harm
                 requests.put(f"{API}/epcs/customisations/{job}", headers=headers, timeout=TIMEOUT,
@@ -223,6 +234,54 @@ def stop(headers, job):
             forget(headers, job)
         time.sleep(10)
     raise Failed(f"order {job} is still there after {WAIT // 60} minutes")
+
+
+def note(job):
+    """Path of the note that says: this order is still at EUMETSAT. gui.py looks for these notes."""
+    return paths.new(f"meteosat_order_{job}.txt", "meteosat")
+
+
+def keep_note(job):
+    """Write the note, if it is not there yet."""
+    try:
+        with open(note(job), "x", encoding="utf-8") as f:
+            f.write(f"The Meteosat order {job} was not deleted at EUMETSAT, where the space for orders is limited.\n"
+                    "The Cyclone tab has a button for it. By hand, from the project folder:\n"
+                    f"  python meteosat_get.py --forget={job}\n"
+                    "This note is removed when the order is gone.\n")
+    except OSError:                              # it is there already, or the folder cannot be written
+        pass
+
+
+def stop_or_note(job, headers=None):
+    """Stop and delete the order; the note stays as long as this has not worked. Returns what went wrong, or None."""
+    try:
+        stop(headers or login(), job)
+    except (Failed, OSError, KeyError, ValueError) as e:
+        keep_note(job)
+        return str(e)
+    if os.path.exists(note(job)):
+        os.remove(note(job))
+    return None
+
+
+def tidy(headers, job, ready):
+    """Delete the order at the end of a run, good or bad. ready: EUMETSAT had finished it."""
+    try:
+        print("  deleting the order at EUMETSAT")
+    except OSError:                              # nobody reads any more: "Exit" came before the order number
+        sys.stdout = sys.stderr = open(os.devnull, "w")
+        stop_or_note(job, headers)
+        return
+    gone = forget(headers, job)
+    if gone and not ready:                       # while EUMETSAT is cutting, it may say yes and keep the order
+        try:
+            gone = listed(headers, job) is False
+        except (Failed, KeyError, ValueError):
+            gone = False
+    if not gone:
+        keep_note(job)
+        print(f"  the order was not deleted; see {note(job)}")
 
 
 def open_file(headers, output):
@@ -276,11 +335,12 @@ def agreed(yes):
 
 
 def get_image(headers, name, start, box, max_mb, yes):
-    job = order(headers, name, box)
+    job, ready = order(headers, name, box), False
     try:
         print(f"  order number: {job}")          # gui.py reads this line: "Cancel" there deletes the order
         print("  ordered; EUMETSAT cuts out one channel and the area (usually a few minutes)")
         outputs = [o for o in wait(headers, job) if o.lower().endswith(".nat")]
+        ready = True
         if len(outputs) != 1:
             raise Failed(f"EUMETSAT prepared {len(outputs)} files of the expected kind, not 1; nothing downloaded")
         with open_file(headers, outputs[0]) as r:              # only the size is read here
@@ -298,7 +358,7 @@ def get_image(headers, name, start, box, max_mb, yes):
         file = "{}_{:%Y%m%dT%H%M%S}Z_IR_108_W{}_E{}_S{}_N{}.nat".format(name[:4], start, *box)
         download(headers, outputs[0], paths.new(file, "meteosat"), size, max_mb)
     finally:
-        forget(headers, job)
+        tidy(headers, job, ready)
 
 
 def main():
@@ -312,10 +372,8 @@ def main():
     ap.add_argument("--forget", metavar="ORDER", help="only stop and delete this order at EUMETSAT; no download")
     a = ap.parse_args()
     if a.forget:
-        try:
-            return stop(login(), a.forget)
-        except (Failed, OSError, KeyError, ValueError) as e:
-            sys.exit(f"The order was not deleted: {e}")
+        why = stop_or_note(a.forget)
+        sys.exit(f"The order was not deleted: {why}" if why else 0)
     if not a.time or not a.box:
         ap.error("--time and --box are needed")
     W, E, S, N = a.box

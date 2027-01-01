@@ -517,6 +517,13 @@ _T = {
                       "\"Advanced settings\" on the left, then run these lines once in PowerShell and type the key "
                       "and the secret there. After that, a button here does the download. When the file is here, "
                       "click \"Draw the picture\" again."),
+  "cm_order_left": lambda n, again: (("The Meteosat order could again not be deleted at EUMETSAT. " if again else
+                                      "A Meteosat order was not deleted at EUMETSAT. ")
+                                     + f"Order number: {n}. It takes up the limited space for orders there. "
+                                     "To delete it, you need the internet and the saved EUMETSAT key."),
+  "cm_order_again": "🗑 Delete again",
+  "cm_order_deleting": lambda n: (f"The Meteosat order {n} is being deleted at EUMETSAT. This takes at least a minute; "
+                                  "you can use the program in the meantime."),
   "cm_no_era5":   "No ERA5 pressure for this time in data\\era5.",
   "cm_no_jma":    ("No JMA pressure (JRA-3Q) within 3 hours of the pass. Needed: about 0.5 MB."),
   "cm_no_wind":   ("No ASCAT wind near the centre within 6 hours of the pass. ascat_get.py downloads it (about "
@@ -1131,6 +1138,13 @@ _T = {
                       "в PowerShell и введите там ключ и секретный код (consumer key и consumer secret). После этого "
                       "снимки можно будет загружать кнопкой прямо отсюда. Когда файл будет получен, снова нажмите "
                       "«Построить карту циклона»."),
+  "cm_order_left": lambda n, again: (("Снова не удалось удалить заказ снимка Meteosat на сервере EUMETSAT. " if again else
+                                      "Заказ снимка Meteosat не удалён с сервера EUMETSAT. ")
+                                     + f"Номер заказа: {n}. Он занимает место, а место для заказов там ограничено. "
+                                     "Чтобы удалить заказ, нужны интернет и сохранённый ключ EUMETSAT."),
+  "cm_order_again": "🗑 Удалить ещё раз",
+  "cm_order_deleting": lambda n: (f"Заказ снимка Meteosat {n} удаляется с сервера EUMETSAT. Это займёт не меньше "
+                                  "минуты; программой можно пользоваться."),
   "cm_no_era5":   "В папке data\\era5 нет давления ERA5 на это время.",
   "cm_no_jma":    ("Нет данных JMA о давлении (JRA-3Q), близких к пролёту: разница должна быть не больше 3 часов. "
                    "Нужно загрузить около 0,5 МБ."),

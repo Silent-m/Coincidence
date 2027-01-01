@@ -399,6 +399,15 @@ def _job_stop(job):
         _order_forget(_order_number(lines), deleting)
 
 
+def _loading():
+    """Is a download running in the Download or the Cyclone tab? One that is being cancelled does not count."""
+    get = st.session_state.get("_get_job")
+    return bool(get and get["thread"].is_alive() and not get["job"].cancelled()
+                or any(run["proc"].poll() is None for run in st.session_state.get("_cy_load", {}).get("runs", {}).values())
+                or any(job["thread"].is_alive() and not job["cancelled"]
+                       for job in st.session_state.get("_cm_jobs", {}).values()))
+
+
 def _order_number(lines):
     """Number of the last Meteosat order; "" while it is sent but has no number yet; None if there is no order."""
     last = re.findall(r"^  (?:(sending the order)|order number: ([\w-]+)|FAILED: .*)$", "\n".join(lines), re.M)
@@ -602,7 +611,10 @@ with st.sidebar:
     if st.button(L["btn_help"], width="stretch", key="k_help"):
         st.session_state["_show_help"] = True
     st.markdown("---")
-    if st.button(L["btn_exit"], help=L["exit_help"], width="stretch", key="k_exit"):
+    leave = st.button(L["btn_exit"], help=L["exit_help"], width="stretch", key="k_exit")
+    if leave and _loading():                     # ask first: the window is opened below
+        st.session_state["_ask_exit"], leave = True, False
+    if leave or st.session_state.pop("_exit_sure", False):
         st.warning(L["shutting"])
         for run in st.session_state.get("_cy_load", {}).get("runs", {}).values():
             run["proc"].kill()  # no download goes on unseen
@@ -631,6 +643,30 @@ def _help_dialog():
 if st.session_state.get("_show_help"):
     st.session_state["_show_help"] = False
     _help_dialog()
+
+
+# ─── Exit while a download is running ─────────────────────────────────────────
+def _exit_answer(sure):
+    st.session_state.update(_ask_exit=False, _exit_sure=sure)
+
+
+@st.dialog(" ", on_dismiss=lambda: _exit_answer(False))
+def _exit_dialog():
+    st.markdown(L["exit_sure"])
+    st.caption(L["exit_sure_help"])
+    c1, c2 = st.columns(2)
+    yes = c1.button(L["exit_yes"], type="primary", key="exit_yes", on_click=_exit_answer, args=(True,), width="stretch")
+    no = c2.button(L["exit_no"], key="exit_no", on_click=_exit_answer, args=(False,), width="stretch")
+    if yes or no:
+        st.rerun()
+
+
+# The window stays when one of several downloads ends; when the last one ends, there is nothing more to ask
+if st.session_state.get("_ask_exit"):
+    if _loading():
+        _exit_dialog()
+    else:
+        st.session_state["_ask_exit"] = False
 
 st.title(L["title"])
 st.caption(L["subtitle"])

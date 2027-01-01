@@ -46,6 +46,7 @@ What changed for users, newest first.
 - `avhrr_get.py`: an AVHRR image whose numbers are not the expected radiance (the middle temperature of the image is not between 180 and 330 K) no longer counts as downloaded. A new one does not get its final name, and a message says what is wrong; if such a file is already saved, the image is ordered again under a new name. Before, the program said "already there", but the map refused the file. The downloader and the Cyclone tab now use the same calculation.
 
 ### Changed
+- Exit: if a download is running in the Download or the Cyclone tab, the program asks first: "Close" stops the download and the program, "Go back" lets it go on. Without a download it closes at once, as before.
 - All tabs: the fields take only values that make sense. Latitude and longitude have at most 2 digits after the point and stay on the globe; the radius is 1-2000 km, the time gap at most 1440 minutes, and dates end today (UTC). A digit too many is not taken.
 - All tabs: while a field is red (value not accepted), the search, follow, draw and download buttons of that tab wait, and a message names the field. Before, the program went on with the last good value.
 - Cyclone tab: the lines of latitude and longitude on the cloud picture are darker, with a thin white edge, so that they are seen on any cloud colour.

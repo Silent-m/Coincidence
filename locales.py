@@ -294,6 +294,10 @@ _T = {
       "**Exit.** The \"Exit\" button stops the program. Then close the browser tab."),
   "btn_exit":     "⏹  Exit",
   "exit_help":    "Close the program",
+  "exit_sure":    "A download is still running. Close the program?",
+  "exit_sure_help": "If you close it, the download stops. Files that are already complete are kept.",
+  "exit_yes":     "Close",
+  "exit_no":      "Go back",
   "shutting":     "The program is stopped. You can close this tab.",
   # cyclone
   "tab_cyclone":  "🌀 Cyclone",
@@ -894,6 +898,10 @@ _T = {
       "**Выход.** Чтобы завершить работу, нажмите кнопку «Выход», а затем закройте вкладку браузера."),
   "btn_exit":     "⏹  Выход",
   "exit_help":    "Завершить работу программы",
+  "exit_sure":    "Загрузка ещё не закончена. Закрыть программу?",
+  "exit_sure_help": "Если закрыть программу, загрузка прервётся. Полностью загруженные файлы сохранятся.",
+  "exit_yes":     "Закрыть",
+  "exit_no":      "Вернуться",
   "shutting":     "Программа остановлена. Вкладку браузера можно закрыть.",
   # cyclone
   "tab_cyclone":  "🌀 Циклон",

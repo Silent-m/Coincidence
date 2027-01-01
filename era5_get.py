@@ -16,6 +16,11 @@ one or more orders, each into its own file; if nothing is missing, nothing is or
 and unfinished files do not count. An early version (ERA5T) counts: to get the final data
 later, move the old file out of data/era5 and run the command again.
 
+An order is not sent twice either: its number is saved in data/era5 (era5_order_<code>.json) as
+soon as it is sent. If the program is stopped before the file is there, the next run with the
+same command takes up that order instead of sending a new one. The note is removed when the
+file is complete, or when Copernicus says that the order failed or no longer exists.
+
 Example (from the project folder):
   python era5_get.py --box 135 185 30 65 --start 2026-11-28 --end 2026-11-30
   python era5_get.py --vars vapour cloud --hours 0 14 15 --box 135 185 30 65 --start 2026-11-29 --end 2026-11-30
@@ -37,6 +42,8 @@ era5_<variables>_<first day>_<last day>.nc; _2, _3 ... are added if the name exi
 import argparse
 import datetime as dt
 import glob
+import hashlib
+import json
 import os
 import sys
 
@@ -197,11 +204,83 @@ def missing_orders(names, days, hours, have):
     return orders
 
 
-def download(client, request, names, start, end, max_mb):
-    """One order: wait, check the size, download, give the file its name."""
+def order_note(dataset, request):
+    """The small file that remembers the number of an order sent to Copernicus. Its name comes
+    from what is ordered, so only exactly the same order finds it."""
+    code = hashlib.sha1(json.dumps([dataset, request], sort_keys=True).encode()).hexdigest()[:12]
+    return os.path.join(paths.folder("era5"), f"era5_order_{code}.json")
+
+
+def forget(note):
     try:
-        dataset = LEVELS if "t500" in names else DATASET
-        result = client.retrieve(dataset, request)                     # waits; no download yet
+        os.remove(note)
+    except OSError:                              # not there
+        pass
+
+
+def saved_order(api, note, dataset, request):
+    """The order of an earlier run that was stopped before its file was there, if Copernicus
+    still has it; else None, and the note is removed. Without an answer (no internet, wrong
+    key) the error goes up and the note stays."""
+    try:
+        with open(note, encoding="utf-8") as f:
+            saved = json.load(f)
+        if [saved["dataset"], saved["request"]] != json.loads(json.dumps([dataset, request])):
+            return None
+        number, sent = str(saved["number"]), saved.get("sent", "?")
+    except Exception:                            # no note, or a damaged one
+        return None
+    print(f"Saved order found: number {number}, sent {sent} UTC. Asking Copernicus for it.")
+    try:
+        remote = api.get_remote(number)
+        state = remote.status
+    except Exception as e:
+        code = getattr(getattr(e, "response", None), "status_code", None)
+        if code not in (400, 404, 410, 422):     # these say: no such order
+            raise
+        state = f"answer {code}"
+    if state in ("accepted", "running", "successful"):
+        print("No new order is sent.")
+        return remote
+    print(f"This order failed or is no longer there ({state}). A new order is sent.")
+    forget(note)
+    return None
+
+
+def new_order(api, note, dataset, request):
+    """Send the order and save its number at once."""
+    remote = api.submit(dataset, request)
+    try:
+        os.makedirs(os.path.dirname(note), exist_ok=True)
+        with open(note + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"number": remote.request_id,
+                       "sent": f"{dt.datetime.now(dt.timezone.utc):%Y-%m-%d %H:%M}",
+                       "dataset": dataset, "request": request}, f, indent=1)
+        os.replace(note + ".tmp", note)
+        print(f"Order number {remote.request_id}, saved in {os.path.basename(note)}")
+    except OSError as e:
+        print(f"Order number {remote.request_id}; it could not be saved ({e})")
+    return remote
+
+
+def download(client, request, names, start, end, max_mb):
+    """One order: take up the saved one or send it, wait, check the size, download, give the
+    file its name."""
+    dataset = LEVELS if "t500" in names else DATASET
+    note = order_note(dataset, request)
+    api = getattr(client, "client", None)        # None with a key of the old kind: no number to save
+    try:
+        if api is None:
+            result = client.retrieve(dataset, request)                 # waits; no download yet
+        else:
+            remote = (saved_order(api, note, dataset, request)
+                      or new_order(api, note, dataset, request))
+            try:
+                result = remote.get_results()                          # waits; no download yet
+            except Exception:
+                if getattr(remote, "last_status", None) in ("failed", "rejected", "dismissed", "deleted"):
+                    forget(note)                 # the order has ended badly; no internet keeps the note
+                raise
         mb = result.content_length / 1e6
         print(f"Real size: {mb:.1f} MB")
         if mb > max_mb:
@@ -216,6 +295,7 @@ def download(client, request, names, start, end, max_mb):
             sys.exit(f"The file is not NetCDF4; it is kept as {part}")
     out = free_name(out)                        # only now: the name may be taken since the start
     os.rename(part, out)
+    forget(note)
     print(f"Written: {out}")
 
 

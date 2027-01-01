@@ -7,8 +7,9 @@ are downloaded: usually a few hundred kB. If that does not work for a pass, noth
 downloaded for it; --whole takes the whole file instead.
 
 Nothing is downloaded twice. The positions of every 10th scan line of an orbit are saved once;
-with them the program knows, without a login, which lines an area needs, and downloads only those
-that are not in data/ascat yet.
+the lines between them are worked out from these. So the program knows, without a login, which
+lines an area needs, also a small area between two saved lines, and downloads only those that
+are not in data/ascat yet.
 
 Needs a free NASA Earthdata account. The user name and password are asked at run time. They are
 kept only if "Remember keys and passwords on this computer" is ticked in the interface (see logins.py).
@@ -152,16 +153,35 @@ def degrees(f, name):
     return np.where(bad, np.nan, raw * float(scale) + float(offset))
 
 
+def all_lines(lat, lon, step, n_lines):
+    """Positions of every scan line, from those of every step-th line: the lines between lie on
+    the straight way between their two neighbours, worked out on the sphere, so that the 180
+    meridian and the poles make no trouble. The lines after the last known one go on the same way."""
+    if len(lat) < 2:
+        return lat, lon
+    a, b = np.radians(lat), np.radians(lon)
+    known = np.stack([np.cos(a) * np.cos(b), np.cos(a) * np.sin(b), np.sin(a)], axis=-1)
+    n = np.arange(n_lines)
+    before = np.minimum(n // step, len(lat) - 2)
+    part = ((n - before * step) / step)[:, None, None]
+    x, y, z = np.moveaxis(known[before] + part * (known[before + 1] - known[before]), -1, 0)
+    every_lat, every_lon = np.degrees(np.arctan2(z, np.hypot(x, y))), np.degrees(np.arctan2(y, x))
+    every_lat[::step], every_lon[::step] = lat, lon    # the known lines as they are
+    return every_lat, every_lon
+
+
 def lines_in_box(lat, lon, box, step, n_lines):
     """[(first, last)] scan lines over the box, one pair for each time the orbit crosses it.
-    One step is added at both ends, because only every step-th line was looked at."""
+    lat, lon: the positions of every step-th line. Each pair runs from the known line before
+    the first line over the box to the known line after the last one."""
     W, E, S, N = box
+    lat, lon = all_lines(lat, lon, step, n_lines)
     inside = ((lat >= S) & (lat <= N) & ((lon - W) % 360 <= E - W)).any(axis=1)
-    hit = np.flatnonzero(inside)
+    hit = np.flatnonzero(inside) * (1 if len(lat) == n_lines else step)
     if not hit.size:
         return []
-    return [(max(int(g[0]) - 1, 0) * step, min((int(g[-1]) + 1) * step, n_lines - 1))
-            for g in np.split(hit, np.flatnonzero(np.diff(hit) > 2) + 1)]
+    return [(max((int(g[0]) - 1) // step, 0) * step, min(-(-(int(g[-1]) + 1) // step) * step, n_lines - 1))
+            for g in np.split(hit, np.flatnonzero(np.diff(hit) > 2 * step) + 1)]
 
 
 def runs(numbers):

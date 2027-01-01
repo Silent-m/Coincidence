@@ -35,6 +35,8 @@ What changed for users, newest first.
 - Cyclone tab: a damaged AVHRR file no longer stops the cloud picture. The next nearest AVHRR image is taken, or else Meteosat, and a message names the skipped file.
 - `avhrr_get.py`: an AVHRR image with no data at all no longer counts as downloaded. A new one does not get its final name, and a message says that the image is empty; if an empty one is already saved, the image is ordered again under a new name.
 - Cyclone tab: where the centre moves more than 100 km in one hour, a warning under the path names the hours and the distance, because the path may have changed to another low there. The path itself is not changed. Before, nothing was said.
+- `era5_get.py`: an ERA5 order that was interrupted (internet, computer off, "Cancel") is no longer sent a second time. The order number is saved in `data/era5`, and the next run with the same command waits for that order and downloads it. Before, a new order was sent and the old one stayed waiting at Copernicus.
+- `ascat_get.py`: a small area (under about 125 km) that lies between two of the saved scan lines is no longer missed. The positions of the lines between are worked out from the saved ones, with no extra download. Before, the program could say that the orbit does not cross the area.
 
 ### Changed
 - All tabs: the fields take only values that make sense. Latitude and longitude have at most 2 digits after the point and stay on the globe; the radius is 1-2000 km, the time gap at most 1440 minutes, and dates end today (UTC). A digit too many is not taken.
